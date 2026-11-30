@@ -13,8 +13,8 @@
  * Glass buttons (experimental): drawn as CSS glass, outlined in pink, where Aura would put the native ones.
  * Bluetooth LE: "Mock Sensor", with a counter notifying every second (service FFE0, characteristic FFE1),
  * "60BP-MOCK", a Nova pen that writes a random number on a new sheet every few seconds (devices/aura-nova.js),
- * "NWP-F130-MOCK", a Neo smartpen (devices/aura-neosmartpen.js) that writes a number on a new page every 5 s and keeps
- *   two notebooks offline (&neopen=locked: protected by the password 1234),
+ * "Neosmartpen_M1-MOCK", a Super Ultra Sharpie (NeoLAB smartpen, devices/aura-ultrasharpie.js) that writes a number on a new page every 5 s and keeps
+ *   two notebooks offline (&sharpie=locked: protected by the password 1234),
  * "MA_Pouce_M0CK01", a PLB thumb button (devices/aura-plb.js): hold B to press its button,
  * "MysterBox" (devices/aura-mysterbox.js), with its screen and buttons in a panel (&mysterbox=watch for the Watch),
  * and "Lumen-ZY-Duo" (devices/aura-lumenduo.js), with its 160 × 80 display and L / R buttons in a panel. */
@@ -221,15 +221,15 @@
   };
   var novaStop = function () { clearInterval(nova.timer); nova.timer = null; nova.stream = []; };
 
-  // A Neo smartpen (devices/aura-neosmartpen.js): speaks NeoLAB protocol 2.0 (handshake, password, settings,
-  // live dots with a wild dot for the filter, offline notebooks). &neopen=locked: protected by the password 1234.
-  var NEO = { id: 'MOCK-NEO-0001', name: 'NWP-F130-MOCK', rssi: -50 };
+  // A Super Ultra Sharpie, the NeoLAB smartpen (devices/aura-ultrasharpie.js): speaks NeoLAB protocol 2.0 (handshake, password, settings,
+  // live dots with a wild dot for the filter, offline notebooks). &sharpie=locked: protected by the password 1234.
+  var NEO = { id: 'MOCK-SHARPIE-0001', name: 'Neosmartpen_M1-MOCK', rssi: -50 };
   var NEO_SERVICE = '19F1', NEO_WRITE = '2BA0', NEO_NOTIFY = '2BA1', NEO_128 = '4F99F138-9D53-5BFA-9E50-B147491AFE68';
-  var neoLocked = /[?&]neopen=locked\b/.test(location.search);
+  var neoLocked = /[?&]sharpie=locked\b/.test(location.search);
   var neo = {
     connected: false, notifying: false, ready: false, out: [], timer: null, writeAt: 0, rx: [], esc: false, inside: false,
     pin: neoLocked ? '1234' : null, retry: 0, maxRetry: 10, page: 1, count: 0, battery: 87, charging: false,
-    autoOff: 20, cap: 1, autoOn: 1, beep: 1, hover: 0, offlineSave: 1, fsr: 0, name: 'NWP-F130-MOCK', sending: null,
+    autoOff: 20, cap: 1, autoOn: 1, beep: 1, hover: 0, offlineSave: 1, fsr: 0, name: 'Neosmartpen_M1-MOCK', sending: null,
     offline: null
   };
   var neoKey = function (u) { var s = String(u || '').toUpperCase(), m = /^0000([0-9A-F]{4})-0000-1000-8000-00805F9B34FB$/.exec(s); return m ? m[1] : s; };
@@ -294,7 +294,7 @@
   var neoWrite = function () {
     var n = 1 + Math.floor(Math.random() * 99);
     neo.page++;
-    log('Neo smartpen writes', n, 'on page', neo.page, '(notebook ' + NEO_SECTION + '.' + NEO_OWNER + '.' + NEO_NOTE + ')');
+    log('Super Ultra Sharpie writes', n, 'on page', neo.page, '(notebook ' + NEO_SECTION + '.' + NEO_OWNER + '.' + NEO_NOTE + ')');
     neoDigits(n, 20 + Math.random() * 10, 30 + Math.random() * 10).forEach(function (dots, s) {
       neoSend(0x69, [neo.count++ & 255].concat(le64(Date.now()), [0], le32(0xFF000000)));
       neoSend(0x6B, [neo.count++ & 255].concat(le32(((NEO_SECTION << 24) | NEO_OWNER) >>> 0), le32(NEO_NOTE), le32(neo.page)));
@@ -352,7 +352,7 @@
     var total = groups.reduce(function (s, g) { return s + g.bytes.length; }, 0);
     neoAnswer(0xA3, le32(groups.length).concat(le32(total), [zip ? 1 : 0]));
     if (!groups.length) return;
-    log('Neo smartpen: sends notebook', note, '(' + groups.length + ' strokes' + (zip ? ', compressed)' : ')'));
+    log('Super Ultra Sharpie: sends notebook', note, '(' + groups.length + ' strokes' + (zip ? ', compressed)' : ')'));
     neo.sending = { groups: groups, index: 0, zip: zip, so: so, note: note, book: book, remove: option === 1, pages: pages };
     neoOfflineNext();
   };
@@ -368,16 +368,16 @@
   var neoCommand = function (b) {
     var cmd = b[0], ack = cmd === 0xA4, at = ack ? 2 : 1, len = b[at] | (b[at + 1] << 8), p = b.slice(at + 2, at + 2 + len);
     var u32At = function (i) { return (p[i] | (p[i + 1] << 8) | (p[i + 2] << 16) | (p[i + 3] << 24)) >>> 0; };
-    if (cmd !== 0xA4) log('Neo smartpen request 0x' + cmd.toString(16));
+    if (cmd !== 0xA4) log('Super Ultra Sharpie request 0x' + cmd.toString(16));
     if (cmd === 0x01) {
-      var v = fixedText('NWP-F130', 16).concat(fixedText('1.10.0', 16), fixedText('2.22', 8), fixedText('Mock Neo', 16), le16(1), [0x9c, 0x7b, 0xd2, 0x01, 0x02, 0x03], [0, 0, 0, 0, 0, 1]);
+      var v = fixedText('NWP-F51', 16).concat(fixedText('1.10.0', 16), fixedText('2.22', 8), fixedText('Mock Sharpie', 16), le16(1), [0x9c, 0x7b, 0xd2, 0x01, 0x02, 0x03], [0, 0, 0, 0, 0, 1]);
       neoAnswer(0x81, v);
     } else if (cmd === 0x04) neoAnswer(0x84, neoSettings());
     else if (cmd === 0x02) {
       var pin = new TextDecoder().decode(Uint8Array.from(p.filter(function (x) { return x; })));
       if (!neo.pin || pin === neo.pin) { neo.retry = 0; neoAnswer(0x82, [1, 0, neo.maxRetry]); }
       else if (++neo.retry >= neo.maxRetry) { neo.pin = null; neo.retry = 0; neoOfflineInit(); neo.offline = []; neoAnswer(0x82, [2, neo.maxRetry, neo.maxRetry]); }
-      else { log('Neo smartpen: wrong password (' + neo.retry + '/' + neo.maxRetry + ')' + (neoLocked ? ' — the mock password is 1234' : '')); neoAnswer(0x82, [0, neo.retry, neo.maxRetry]); }
+      else { log('Super Ultra Sharpie: wrong password (' + neo.retry + '/' + neo.maxRetry + ')' + (neoLocked ? ' — the mock password is 1234' : '')); neoAnswer(0x82, [0, neo.retry, neo.maxRetry]); }
     } else if (cmd === 0x03) {
       var dec = function (from) { return new TextDecoder().decode(Uint8Array.from(p.slice(from, from + 16).filter(function (x) { return x; }))); };
       if ((neo.pin || '0000') === dec(1)) { neo.pin = dec(17) === '0000' ? null : dec(17); neo.retry = 0; neoAnswer(0x83, [0, neo.maxRetry]); }
@@ -388,13 +388,13 @@
       else if (type === 3) neo.cap = p[1]; else if (type === 4) neo.autoOn = p[1]; else if (type === 5) neo.beep = p[1];
       else if (type === 6) neo.hover = p[1]; else if (type === 7) neo.offlineSave = p[1]; else if (type === 9) neo.fsr = p[1];
       else if (type === 12) neo.name = new TextDecoder().decode(Uint8Array.from(p.slice(2, 2 + p[1])));
-      else if (type === 8) log('Neo smartpen LED colour #' + [p[4], p[3], p[2]].map(function (x) { return (x < 16 ? '0' : '') + x.toString(16); }).join(''));
+      else if (type === 8) log('Super Ultra Sharpie LED colour #' + [p[4], p[3], p[2]].map(function (x) { return (x < 16 ? '0' : '') + x.toString(16); }).join(''));
       if (type === 13) neoAnswer(0x85, [type, 1], 1);   // an FSR pen: no FSC sensitivity
       else neoAnswer(0x85, [type, 0]);
     } else if (cmd === 0x11) {
       neoAnswer(0x91, []);
       neo.ready = true; neo.writeAt = Date.now() + 1500;
-      log('Neo smartpen ready: it writes a number on a new page every 5 s');
+      log('Super Ultra Sharpie ready: it writes a number on a new page every 5 s');
     } else if (cmd === 0x07) { var si = [1, 0, 0, 0, 0].concat(le32(0)); while (si.length < 128) si.push(0); neoAnswer(0x87, si); }
     else if (cmd === 0x06) neoAnswer(0x86, [1, 0]);
     else if (cmd === 0x21) {
@@ -412,7 +412,7 @@
       if (more) { s.index++; neoOfflineNext(); return; }
       if (s.remove) neo.offline = neo.offline.filter(function (x) { return x !== s.book; });
       neo.sending = null;
-      log('Neo smartpen: offline transfer finished' + (s.remove ? ', notebook erased' : ''));
+      log('Super Ultra Sharpie: offline transfer finished' + (s.remove ? ', notebook erased' : ''));
     } else if (cmd === 0x25) {
       var cnt = p[4], ids = [];
       for (var i = 0; i < cnt; i++) ids.push(u32At(5 + i * 4));
@@ -1043,7 +1043,7 @@
           neoReset();
           neo.connected = true;
           neoPump();
-          log('Neo smartpen connected' + (neo.pin ? ' (locked: the password is 1234)' : ''));
+          log('Super Ultra Sharpie connected' + (neo.pin ? ' (locked: the password is 1234)' : ''));
           return ok({ id: NEO.id, name: NEO.name, services: [{ uuid: NEO_SERVICE, characteristics: [
             { uuid: NEO_WRITE, properties: ['write', 'writeWithoutResponse'] }, { uuid: NEO_NOTIFY, properties: ['notify'] }] }] });
         }

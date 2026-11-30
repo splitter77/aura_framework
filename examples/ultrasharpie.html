@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Neo smartpen</title>
+  <title>Super Ultra Sharpie</title>
   <script src="../aurakit-i18n.js" data-default="fr" data-languages="fr,en"></script>
   <style>
     :root { color-scheme: dark; }
@@ -43,7 +43,7 @@
 </head>
 <body>
   <header>
-    <h1>Neo smartpen <span id="status" data-en="disconnected">déconnecté</span></h1>
+    <h1>Super Ultra Sharpie <span id="status" data-en="disconnected">déconnecté</span></h1>
     <nav class="lang"><button data-set-lang="fr">FR</button><button data-set-lang="en">EN</button></nav>
   </header>
   <div id="error" role="alert"></div>
@@ -127,15 +127,15 @@
   </section>
 
   <script src="../aurakit-mock.js"></script>
-  <script src="../devices/aura-neosmartpen.js"></script>
+  <script src="../devices/aura-ultrasharpie.js"></script>
   <script>
     const $ = (id) => document.getElementById(id);
     // If a script did not load (wrong path, file not uploaded), say so instead of failing silently.
     if (typeof window.t !== 'function') window.t = (fr) => fr;
-    const missing = [typeof AuraI18n === 'undefined' && 'aurakit-i18n.js', typeof AuraNeoPen === 'undefined' && 'aura-neosmartpen.js'].filter(Boolean);
+    const missing = [typeof AuraI18n === 'undefined' && 'aurakit-i18n.js', typeof AuraUltraSharpie === 'undefined' && 'aura-ultrasharpie.js'].filter(Boolean);
     if (missing.length) {
       const box = $('error');
-      box.textContent = 'Script(s) introuvable(s) / missing: ' + missing.join(', ') + ' (' + document.querySelector('script[src*="aura-neosmartpen"]').src.replace(/[^/]*$/, '') + ')';
+      box.textContent = 'Script(s) introuvable(s) / missing: ' + missing.join(', ') + ' (' + document.querySelector('script[src*="aura-ultrasharpie"]').src.replace(/[^/]*$/, '') + ')';
       box.style.display = 'block';
       throw new Error('Missing ' + missing.join(', '));
     }
@@ -180,7 +180,7 @@
     };
 
     $('connect').onclick = run(async () => {
-      pen = new AuraNeoPen({ clearOnPageChange: $('clearOnPage').checked, lang: AuraI18n.lang });
+      pen = new AuraUltraSharpie({ clearOnPageChange: $('clearOnPage').checked, lang: AuraI18n.lang });
       const seen = new Set();
       pen.on('discovered', (d) => { if (d.name && !seen.has(d.id)) { seen.add(d.id); log(t('BLE vu : ', 'BLE seen: ') + d.name + ' (' + d.rssi + ' dBm)'); } });
       pen.on('status', ({ state, name, attempt }) => {
@@ -204,6 +204,7 @@
         log(t('page ', 'page ') + page + t(' du carnet ', ' of notebook ') + `${section}.${owner}.${note}`);
       });
       pen.on('stroke', (s) => log(t('trait : ', 'stroke: ') + s.length + ' points'));
+      pen.on('pause', () => log(t('pause : prêt pour la reconnaissance d’écriture', 'pause: ready for handwriting recognition')));
       pen.on('change', () => { if (!shown) redraw(); });
       pen.on('stats', ({ hz }) => { $('hz').textContent = hz.toFixed(0) + ' Hz'; });
       pen.on('lowBattery', ({ level }) => log(t('batterie faible : ', 'low battery: ') + level + ' %'));
@@ -285,7 +286,7 @@
 
     log(t('Légende : x · y en unités Ncode (1 unité = 2,37 mm), pression 0 à 100 %',
       'Legend: x · y in Ncode units (1 unit = 2.37 mm), pressure 0 to 100 %'));
-    if (!AuraNeoPen.isAvailable()) showError(t('Ouvrez cette page dans Aura (HTTPS, domaine en favori), ou ajoutez ?mock=host pour le simulateur.',
+    if (!AuraUltraSharpie.isAvailable()) showError(t('Ouvrez cette page dans Aura (HTTPS, domaine en favori), ou ajoutez ?mock=host pour le simulateur.',
       'Open this page in Aura (HTTPS, bookmarked domain), or add ?mock=host for the simulator.'));
   </script>
 </body>

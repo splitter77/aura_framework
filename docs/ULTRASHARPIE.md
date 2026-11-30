@@ -1,14 +1,16 @@
-# Neo smartpen
+# Super Ultra Sharpie
 
-`devices/aura-neosmartpen.js` drives the **NeoLAB Neo smartpens** (N2, M1, M1+, Dimo, LAMY safari all black ncode…): live handwriting on Ncode paper, the pen's settings, its password, and the notebooks it keeps in memory while no phone is connected. It goes through Aura's Bluetooth LE bridge (`window.Aura.bluetooth`) and runs in the main frame. Demo: [`examples/neosmartpen.html`](../examples/neosmartpen.html).
+`devices/aura-ultrasharpie.js` drives the **Super Ultra Sharpie**, the NeoLAB smartpen (a Neo smartpen M1+; the other NeoLAB pens, N2, M1, Dimo…, speak the same protocol): live handwriting on Ncode paper, the pen's settings, its password, and the notebooks it keeps in memory while no phone is connected. It goes through Aura's Bluetooth LE bridge (`window.Aura.bluetooth`) and runs in the main frame. Demo: [`examples/ultrasharpie.html`](../examples/ultrasharpie.html).
 
-It does in a web page what `acaat_swift/penplugin` (`NeoSmartpenManager.swift` + the `NISDK3` pod) does in the iOS app: scan, connect, send the default password `0000`, subscribe to every notebook, collect the strokes and draw them fitted to a view. It also covers the rest of the SDK that the plugin did not use: settings, password change, hover, offline notebooks, system performance.
+> **Not the Nova Pen.** The Nova Pen (`devices/aura-nova.js`) is an Ophaya pen, another product with another protocol. The Super Ultra Sharpie is the NeoLAB pen.
+
+It does in a web page what acaat_swift does with the `NISDK3` pod in `SuperUltraSharpieManager.swift` and `penplugin/NeoSmartpenManager.swift`: scan, connect, send the default password `0000`, subscribe to every notebook, collect the strokes and draw them fitted to a view, remember the pen for the next time, and say when the writing pauses (0.8 s without a dot) so the page can run handwriting recognition. It also covers the rest of the SDK that the app did not use: settings, password change, hover, offline notebooks, system performance.
 
 ```html
 <script src="aurakit-mock.js"></script>               <!-- simulator, only with ?mock=… -->
-<script src="devices/aura-neosmartpen.js"></script>
+<script src="devices/aura-ultrasharpie.js"></script>
 <script>
-  const pen = await AuraNeoPen.connect({ lang: 'en' });
+  const pen = await AuraUltraSharpie.connect({ lang: 'en' });
   pen.on('point', ({ x, y, force }) => console.log(x, y, force));     // Ncode units, force 0 to 1
   pen.on('stroke', (points) => console.log('stroke of', points.length, 'points'));
   pen.on('page', ({ section, owner, note, page }) => console.log('page', page, 'of notebook', note));
@@ -17,24 +19,27 @@ It does in a web page what `acaat_swift/penplugin` (`NeoSmartpenManager.swift` +
 </script>
 ```
 
-> **Where the protocol comes from.** It was ported from the source of NeoLAB's official iOS SDK, `NISDK3` (in `acaat_swift/Pods/NISDK3`), the one the penplugin uses: same UUIDs, same packets, same handshake, same dot filter. The simulator follows it byte for byte. It was **not tested with a real pen through Aura**. See [What was not checked](#what-was-not-checked).
+> **Where the protocol comes from.** It was ported from the source of NeoLAB's official iOS SDK, `NISDK3` (in `acaat_swift/Pods/NISDK3`), the one the app uses: same UUIDs, same packets, same handshake, same dot filter. The simulator follows it byte for byte. It was **not tested with a real pen through Aura**. See [What was not checked](#what-was-not-checked).
 
 ## Connecting
 
-`AuraNeoPen.connect(options)` (or `new AuraNeoPen(options)` then `connect()`) does what the SDK and the plugin do:
+`AuraUltraSharpie.connect(options)` (or `new AuraUltraSharpie(options)` then `connect()`) does what the SDK and the plugin do:
 
-1. **Scan** for the pen's service, `19F1` (or `19F0` while the pen button is held 3 s, or the 128-bit `4F99F138-…` of newer pens), and keep the first pen found.
-2. **Connect**, subscribe to the notification characteristic (`2BA1` or `64CD86B1-…`), wait 0.7 s like the SDK.
-3. **Version** (pen model, firmware, protocol), then **settings** (battery, memory, lock…).
-4. If the pen is **locked**, send the password once (`'0000'` by default, as the plugin). If it is refused, `connect()` rejects with `{ code: 'password', left }` and the link **stays open**: ask the user for the password and call `pen.unlock(code)`.
-5. **Notebooks**: tell the pen to report every notebook (`useNotes('all')`): it sends nothing before that. Then set its clock.
+1. **The remembered pen** (the last one connected on this site, as the app's `LastSuperUltraSharpieUUID`): a direct connection, 5 s at most. If it fails, or there is none:
+2. **Scan** for the pen's service, `19F1` (or `19F0` while the pen button is held 3 s, or the 128-bit `4F99F138-…` of newer pens), and keep the first pen found.
+3. **Connect**, subscribe to the notification characteristic (`2BA1` or `64CD86B1-…`), wait 0.7 s like the SDK.
+4. **Version** (pen model, firmware, protocol), then **settings** (battery, memory, lock…).
+5. If the pen is **locked**, send the password once (`'0000'` by default, as the plugin). If it is refused, `connect()` rejects with `{ code: 'password', left }` and the link **stays open**: ask the user for the password and call `pen.unlock(code)`.
+6. **Notebooks**: tell the pen to report every notebook (`useNotes('all')`): it sends nothing before that. Then set its clock.
 
-`connect()` resolves when dots can arrive. If the link drops, the driver reconnects on its own (1.5 s, 3 s, 4.5 s, then every 6 s) until `disconnect()` is called, and unlocks again with the password that worked. It stops if the password is refused.
+`connect()` resolves when dots can arrive. If the link drops, the driver reconnects on its own (1.5 s, 3 s, 4.5 s, then every 6 s) until `disconnect()` is called (which also forgets the pen, as in the app), and unlocks again with the password that worked. It stops if the password is refused.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `timeout` | `20` | Seconds to find and to connect. |
 | `id` | — | Bluetooth id of a known pen: no scan. |
+| `remember` | `true` | Remember the pen in `localStorage` and connect to it directly the next time. |
+| `pauseDelay` | `800` | Milliseconds without a dot before the `pause` event (as the app's recognition delay). `0`: no `pause` event. |
 | `name` | — | Exact name to look for: unfiltered scan, matched on the name. |
 | `nameHints` | — | Parts of the name that are accepted (unfiltered scan), e.g. `['NWP', 'NEO']`. Use it if the service scan finds nothing. |
 | `password` | `'0000'` | Sent once if the pen is locked. `null`: never send one automatically. |
@@ -50,7 +55,7 @@ It does in a web page what `acaat_swift/penplugin` (`NeoSmartpenManager.swift` +
 
 ## Dots
 
-Coordinates are in **Ncode units**: 1 unit = 56/600 inch = **2.371 mm** (`AuraNeoPen.UNITS_PER_MM` ≈ 0.42). The origin is the top-left corner of the Ncode page. `force` is 0 to 1 (raw pressure ÷ the pen's maximum pressure). Each point also has `time` (ms since 1970, from the pen clock), `tiltX`, `tiltY` (0 to 180, 90 = upright) and `twist`.
+Coordinates are in **Ncode units**: 1 unit = 56/600 inch = **2.371 mm** (`AuraUltraSharpie.UNITS_PER_MM` ≈ 0.42). The origin is the top-left corner of the Ncode page. `force` is 0 to 1 (raw pressure ÷ the pen's maximum pressure). Each point also has `time` (ms since 1970, from the pen clock), `tiltX`, `tiltY` (0 to 180, 90 = upright) and `twist`.
 
 A page is identified by four numbers: **section**, **owner**, **note** (the notebook) and **page**. `pen.page` is the current one, `pen.strokes` its strokes, and `pen.pages` keeps the strokes of every page seen (`'section.owner.note.page'` → strokes), so going back to a page shows its ink again.
 
@@ -62,7 +67,8 @@ The **dot filter** is the SDK's: it looks at 3 dots at a time and drops a dot th
 
 | Member | Meaning |
 | --- | --- |
-| `connect()` / `disconnect()` | See above. `disconnect()` also stops the reconnection. |
+| `connect()` / `disconnect()` | See above. `disconnect()` also stops the reconnection and forgets the pen. |
+| `forget()` | Forgets the remembered pen: the next `connect()` scans. `AuraUltraSharpie.rememberedId()` gives it. |
 | `unlock(code)` | Sends the password of a locked pen. Resolves once unlocked; rejects with `{ code: 'password', left }` if wrong, `{ code: 'reset' }` if the pen reset. |
 | `changePassword(old, new)` | 4 digits; `old` is `'0000'` when the pen has no password. The pen stays unlocked. `'0000'` cannot be a new password. |
 | `requestSettings()` | Reads the settings again (also sets `pen.settings`). |
@@ -110,6 +116,7 @@ Requests go one at a time; each waits for the pen's answer (5 s) and rejects wit
 | `password` | `{ retryCount, maxRetry, left, wrong }` when the pen asks for its password. |
 | `authorized` | The pen is unlocked. |
 | `offlineStart` / `offlineProgress` | `{ strokes, size }` / `{ percent }` during `downloadOffline`. |
+| `pause` | `{ strokes, page }` when no dot came for `pauseDelay` ms after the tip lifted: run the handwriting recognition here (`toDataURL()`), as the app does. |
 | `stats` | `{ dots, hz }` every second. |
 | `status` | `{ state }`: `permission`, `scanning`, `connecting`, `handshake`, `password`, `connected`, `reconnecting` (with `attempt`), `disconnected`. |
 | `connect`, `disconnect`, `discovered` | Connection (`{ name, id, info, settings }`), disconnection (`{ manual }`), each device seen while scanning. |
@@ -160,11 +167,11 @@ Compressed offline data is zlib (`compress()`); the driver inflates it with `Dec
 
 ## Simulator
 
-With `?mock=host` or `?mock=join`, `aurakit-mock.js` adds a fake Neo smartpen, **NWP-F130-MOCK** (`id` `MOCK-NEO-0001`), found by the service scan. It answers the whole handshake, the settings and the system requests, and once told which notebooks to report, it writes a random number on a new page of notebook `3.27.603` every 5 seconds, with real packets in 20-byte notifications and one wild dot that the filter removes. It keeps two notebooks offline (`3.27.603`, pages 1 and 2, and `3.27.610`, page 5), sent compressed packet by packet, waiting for each ack. Add `&neopen=locked` to protect it with the password **1234** (the automatic `0000` is then refused, as on a real locked pen).
+With `?mock=host` or `?mock=join`, `aurakit-mock.js` adds a fake Super Ultra Sharpie, **Neosmartpen_M1-MOCK** (`id` `MOCK-SHARPIE-0001`), found by the service scan. It answers the whole handshake, the settings and the system requests, and once told which notebooks to report, it writes a random number on a new page of notebook `3.27.603` every 5 seconds, with real packets in 20-byte notifications and one wild dot that the filter removes. It keeps two notebooks offline (`3.27.603`, pages 1 and 2, and `3.27.610`, page 5), sent compressed packet by packet, waiting for each ack. Add `&sharpie=locked` to protect it with the password **1234** (the automatic `0000` is then refused, as on a real locked pen).
 
 ```text
-http://localhost:8770/examples/neosmartpen.html?mock=host
-http://localhost:8770/examples/neosmartpen.html?mock=host&neopen=locked
+http://localhost:8770/examples/ultrasharpie.html?mock=host
+http://localhost:8770/examples/ultrasharpie.html?mock=host&sharpie=locked
 ```
 
 ## What was not checked

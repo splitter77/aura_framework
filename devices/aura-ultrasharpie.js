@@ -1,9 +1,10 @@
 /*!
- * aura-neosmartpen.js — NeoLAB Neo smartpen (N2, M1, M1+, Dimo, LAMY safari all black…) for Aura pages.
+ * aura-ultrasharpie.js — Super Ultra Sharpie (the NeoLAB smartpen: Neo smartpen M1+, also N2, M1, Dimo…) for Aura pages.
+ * Not the Nova Pen (Ophaya, devices/aura-nova.js): another product, another protocol.
  *
  * Uses the app's Bluetooth LE bridge (window.Aura.bluetooth). Main frame only.
  *
- *   const pen = await AuraNeoPen.connect();              // scans, connects, unlocks with '0000', subscribes to every notebook
+ *   const pen = await AuraUltraSharpie.connect();              // scans, connects, unlocks with '0000', subscribes to every notebook
  *   pen.on('point', ({ x, y, force, page }) => …);      // Ncode units (1 unit = 2.371 mm), force 0 to 1
  *   pen.on('stroke', (stroke) => …);                    // [{ x, y, force, time, … }] once the tip lifts
  *   pen.on('page', ({ section, owner, note, page }) => …);
@@ -12,7 +13,7 @@
  *   const notes = await pen.offlineNotes();             // what was written while the pen was not connected
  *   const { strokes } = await pen.downloadOffline(notes[0]);
  *
- * Protocol 2.0, ported from the official NeoLAB iOS SDK (NISDK3, used by acaat_swift/penplugin):
+ * Protocol 2.0, ported from the official NeoLAB iOS SDK (NISDK3, used by acaat_swift's SuperUltraSharpieManager and penplugin):
  *   - service 19F1 (write 2BA0, notify 2BA1), or 4F99F138-… (write 8BC8CC7D-…, notify 64CD86B1-…) on newer pens;
  *   - packets: C0 | cmd | [error code, answers only] | length (2) | payload | C1, with 7D escaping (byte ^ 0x20);
  *   - every number is little-endian;
@@ -56,8 +57,8 @@
       unauthorized: "Accès Bluetooth refusé : autorisez-le dans Réglages › Aura › Bluetooth.",
       poweredOff: 'Le Bluetooth est éteint : allumez-le et réessayez.',
       noAnswer: "Bluetooth sans réponse : acceptez la demande d'accès au Bluetooth, puis réessayez.",
-      notFound: 'Aucun stylo Neo smartpen trouvé à proximité. Allumez-le (ou appuyez 3 s sur son bouton) et réessayez.',
-      notPen: "Cet appareil n'a pas le service Neo smartpen (19F1) : ce n'est pas le stylo.",
+      notFound: 'Aucun Super Ultra Sharpie trouvé à proximité. Allumez-le (ou appuyez 3 s sur son bouton) et réessayez.',
+      notPen: "Cet appareil n'a pas le service du Super Ultra Sharpie (19F1) : ce n'est pas le stylo.",
       notConnected: "Le stylo n'est pas connecté.",
       timeout: (what) => `Le stylo ne répond pas (${what}).`,
       refused: (what, code) => `Le stylo a refusé la demande (${what}, code ${code}).`,
@@ -76,8 +77,8 @@
       unauthorized: 'Bluetooth access was denied: allow it in Settings › Aura › Bluetooth.',
       poweredOff: 'Bluetooth is turned off: turn it on and try again.',
       noAnswer: 'Bluetooth does not answer: accept the Bluetooth access request, then try again.',
-      notFound: 'No Neo smartpen found nearby. Turn it on (or hold its button 3 s) and try again.',
-      notPen: 'This device has no Neo smartpen service (19F1): it is not the pen.',
+      notFound: 'No Super Ultra Sharpie found nearby. Turn it on (or hold its button 3 s) and try again.',
+      notPen: 'This device has no Super Ultra Sharpie service (19F1): it is not the pen.',
       notConnected: 'The pen is not connected.',
       timeout: (what) => `The pen does not answer (${what}).`,
       refused: (what, code) => `The pen refused the request (${what}, code ${code}).`,
@@ -368,15 +369,15 @@
   }
 
   // ------------------------------------------------------------------ Driver
-  class AuraNeoPen {
+  class AuraUltraSharpie {
     static isAvailable() { return !!(global.Aura && global.Aura.bluetooth); }
 
     /**
-     * Finds the first Neo smartpen nearby, connects, unlocks it and subscribes to every notebook.
+     * Finds the first Super Ultra Sharpie nearby, connects, unlocks it and subscribes to every notebook.
      * @param {object} options see the constructor.
      */
     static async connect(options = {}) {
-      const pen = new AuraNeoPen(options);
+      const pen = new AuraUltraSharpie(options);
       await pen.connect();
       return pen;
     }
@@ -384,14 +385,17 @@
     /**
      * @param {{ timeout?: number, id?: string, name?: string, nameHints?: string[], password?: string|null,
      *   notes?: 'all'|Array<{ section: number, owner: number, note?: number }>, setTime?: boolean, filter?: boolean,
-     *   hover?: boolean, autoReconnect?: boolean, clearOnPageChange?: boolean, lang?: 'fr'|'en' }} options
+     *   hover?: boolean, autoReconnect?: boolean, clearOnPageChange?: boolean, remember?: boolean, pauseDelay?: number,
+     *   lang?: 'fr'|'en' }} options
      */
     constructor(options = {}) {
       this.options = Object.assign({
         timeout: 20, password: '0000', notes: 'all', setTime: true, filter: true, autoReconnect: true, clearOnPageChange: false,
+        remember: true, pauseDelay: 800,
       }, options);
       this._t = MESSAGES[this.options.lang] || MESSAGES[defaultLang()];
-      this.id = this.options.id || null;
+      this.id = this.options.id || (this.options.remember ? AuraUltraSharpie.rememberedId() : null);
+      this._fromMemory = !this.options.id && !!this.id;
       this.name = '';
       this.connected = false;      // Bluetooth link up and pen unlocked: dots arrive
       this.linked = false;         // Bluetooth link up (maybe still locked)
@@ -421,7 +425,7 @@
     // MARK: Connection
 
     async connect() {
-      if (!AuraNeoPen.isAvailable()) throw new Error(this._t.noAura);
+      if (!AuraUltraSharpie.isAvailable()) throw new Error(this._t.noAura);
       const bt = global.Aura.bluetooth;
       this._manual = false;
       await this._ready();
@@ -430,11 +434,18 @@
         this._emit('status', { state: 'scanning' });
         const device = await this._find();
         this.id = device.id;
-        this.name = device.name || 'Neo smartpen';
+        this.name = device.name || 'Super Ultra Sharpie';
       }
       this._emit('status', { state: 'connecting', name: this.name });
       let info;
-      try { info = await bt.connect(this.id, { timeout: this.options.timeout }); } catch (e) { throw this._bridgeError(e); }
+      try {
+        // The pen remembered from the last time (as SuperUltraSharpieManager): a short try, then a scan.
+        info = await bt.connect(this.id, { timeout: this._fromMemory ? Math.min(this.options.timeout, 5) : this.options.timeout });
+      } catch (e) {
+        if (this._fromMemory) { this._fromMemory = false; this.id = null; return this.connect(); }
+        throw this._bridgeError(e);
+      }
+      this._fromMemory = false;
       if (info && info.name) this.name = info.name;
       const target = this._pickCharacteristics((info && info.services) || []);
       if (!target) {
@@ -450,7 +461,7 @@
       this.linked = true;
       this._emit('status', { state: 'handshake', name: this.name });
       try {
-        await sleep(AuraNeoPen.HANDSHAKE_DELAY);      // the SDK waits 0.7 s before its first request
+        await sleep(AuraUltraSharpie.HANDSHAKE_DELAY);      // the SDK waits 0.7 s before its first request
         await this._handshake();
       } catch (e) {
         if (e.code !== 'password') { try { await bt.disconnect(this.id); } catch (_) {} this._dropped(); }
@@ -459,8 +470,10 @@
       return this;
     }
 
+    /** Disconnects, stops reconnecting and forgets the pen (the next connect() scans again), as the app does. */
     async disconnect() {
       this._manual = true;
+      this.forget();
       if (this.id && this.linked) {
         try { await global.Aura.bluetooth.disconnect(this.id); } catch (_) {}
       }
@@ -504,9 +517,10 @@
       this._autoTried = false;
       this._startTimer();
       // As the SDK and acaat_swift: the pen sends nothing until it is told which notebooks to report.
-      try { await this.useNotes(this.options.notes); } catch (e) { console.warn('[AuraNeoPen] notebooks:', e.message); }
+      try { await this.useNotes(this.options.notes); } catch (e) { console.warn('[AuraUltraSharpie] notebooks:', e.message); }
       if (this.options.setTime) this.setTime().catch(() => {});
       if (this.options.hover != null) this.setHover(this.options.hover).catch(() => {});
+      if (this.options.remember) AuraUltraSharpie.remember(this.id);
       this._emit('status', { state: 'connected', name: this.name, id: this.id });
       this._emit('authorized', { settings: this.settings });
       this._emit('connect', { name: this.name, id: this.id, info: this.info, settings: this.settings });
@@ -531,7 +545,7 @@
           const poll = setInterval(async () => {
             let s = 'unknown';
             try { s = await bt.state(); } catch (_) {}
-            if ((s !== 'unknown' && s !== 'resetting') || Date.now() - t0 > AuraNeoPen.PERMISSION_TIMEOUT * 1000) {
+            if ((s !== 'unknown' && s !== 'resetting') || Date.now() - t0 > AuraUltraSharpie.PERMISSION_TIMEOUT * 1000) {
               clearInterval(poll); off(); resolve(s);
             }
           }, 500);
@@ -612,7 +626,11 @@
       ];
     }
 
+    /** Forgets the remembered pen. */
+    forget() { AuraUltraSharpie.remember(null); }
+
     _dropped() {
+      clearTimeout(this._pauseTimer);
       const was = this.linked;
       this.linked = false;
       this.connected = false;
@@ -672,7 +690,7 @@
     }
 
     /** One request at a time: sends cmd + payload and waits for the answer `expect`. */
-    _request(cmd, payload, expect, what, timeout = AuraNeoPen.REQUEST_TIMEOUT) {
+    _request(cmd, payload, expect, what, timeout = AuraUltraSharpie.REQUEST_TIMEOUT) {
       const job = this._chain.then(() => new Promise((resolve, reject) => {
         if (!this.linked) { reject(new Error(this._t.notConnected)); return; }
         const timer = setTimeout(() => { this._pending.delete(expect); reject(new PenError(this._t.timeout(what), 'timeout')); }, timeout);
@@ -700,7 +718,7 @@
       for (const raw of this._parser.feed(bytes)) {
         const packet = decodePacket(raw);
         if (packet) {
-          try { this._handle(packet); } catch (e) { console.error('[AuraNeoPen]', e); }
+          try { this._handle(packet); } catch (e) { console.error('[AuraUltraSharpie]', e); }
         }
       }
     }
@@ -883,6 +901,11 @@
       if (!prev || prev.x !== p.x || prev.y !== p.y) {
         stroke.push(p);
         this._emit('point', detail);
+      }
+      if (this.options.pauseDelay > 0) {
+        // No dot for pauseDelay ms: the writing is probably finished (the app starts its recognition here).
+        clearTimeout(this._pauseTimer);
+        this._pauseTimer = setTimeout(() => { if (!this._open) this._emit('pause', { strokes: this.strokes, page: this.page }); }, this.options.pauseDelay);
       }
       if (dot.type === 'up') this._closeStroke(dot.time);
       else this._emit('change', this.strokes);
@@ -1161,7 +1184,8 @@
      * Ink: 'point' ({ x, y, force, time, tiltX, tiltY, twist, section, owner, note, page, tip, color }), 'down' (same, first
      * point), 'up' ({ stroke }), 'stroke' (the finished points), 'page' ({ key, section, owner, note, page }), 'change' (strokes),
      * 'hover' ({ x, y, … }), 'dotError'. Pen: 'info', 'settings', 'battery' ({ level, charging }), 'lowBattery', 'powerOff'
-     * ({ reason }), 'setup' ({ type }), 'password' ({ retryCount, maxRetry, left, wrong }), 'authorized', 'stats' ({ dots, hz }).
+     * ({ reason }), 'setup' ({ type }), 'password' ({ retryCount, maxRetry, left, wrong }), 'authorized', 'stats' ({ dots, hz }),
+     * 'pause' ({ strokes, page }: no dot for pauseDelay ms, time to run handwriting recognition).
      * Offline: 'offlineStart', 'offlineProgress' ({ percent }). Link: 'discovered', 'status' ({ state: 'permission' | 'scanning' |
      * 'connecting' | 'handshake' | 'password' | 'connected' | 'reconnecting' | 'disconnected' }), 'connect', 'disconnect'. Returns off().
      */
@@ -1181,24 +1205,30 @@
     }
   }
 
-  AuraNeoPen.SERVICE = SERVICE;
-  AuraNeoPen.SERVICE_128 = SERVICE_128;
-  AuraNeoPen.PAIR_SERVICE = PAIR_SERVICE;
-  AuraNeoPen.WRITE_CHARACTERISTIC = WRITE;
-  AuraNeoPen.NOTIFY_CHARACTERISTIC = NOTIFY;
-  AuraNeoPen.NAME_HINTS = NAME_HINTS;
-  AuraNeoPen.UNITS_PER_MM = UNITS_PER_MM;
-  AuraNeoPen.LED_COLORS = LED_COLORS;
-  AuraNeoPen.CMD = CMD;
+  AuraUltraSharpie.SERVICE = SERVICE;
+  AuraUltraSharpie.SERVICE_128 = SERVICE_128;
+  AuraUltraSharpie.PAIR_SERVICE = PAIR_SERVICE;
+  AuraUltraSharpie.WRITE_CHARACTERISTIC = WRITE;
+  AuraUltraSharpie.NOTIFY_CHARACTERISTIC = NOTIFY;
+  AuraUltraSharpie.NAME_HINTS = NAME_HINTS;
+  AuraUltraSharpie.UNITS_PER_MM = UNITS_PER_MM;
+  AuraUltraSharpie.LED_COLORS = LED_COLORS;
+  AuraUltraSharpie.CMD = CMD;
   /** Seconds left to the user to answer the iOS Bluetooth permission request. */
-  AuraNeoPen.PERMISSION_TIMEOUT = 60;
-  AuraNeoPen.HANDSHAKE_DELAY = 700;
-  AuraNeoPen.REQUEST_TIMEOUT = 5000;
+  AuraUltraSharpie.PERMISSION_TIMEOUT = 60;
+  AuraUltraSharpie.HANDSHAKE_DELAY = 700;
+  AuraUltraSharpie.STORAGE_KEY = 'AuraUltraSharpie.lastId';
+  /** Bluetooth id of the last pen connected on this site, or null. */
+  AuraUltraSharpie.rememberedId = () => { try { return localStorage.getItem(AuraUltraSharpie.STORAGE_KEY); } catch (_) { return null; } };
+  AuraUltraSharpie.remember = (id) => {
+    try { if (id) localStorage.setItem(AuraUltraSharpie.STORAGE_KEY, id); else localStorage.removeItem(AuraUltraSharpie.STORAGE_KEY); } catch (_) {}
+  };
+  AuraUltraSharpie.REQUEST_TIMEOUT = 5000;
   // Exposed for tests and for the simulator.
-  AuraNeoPen.encode = encode;
-  AuraNeoPen.decodePacket = decodePacket;
-  AuraNeoPen.PacketParser = PacketParser;
-  AuraNeoPen.DotFilter = DotFilter;
-  AuraNeoPen.decodeOfflineStrokes = decodeOfflineStrokes;
-  global.AuraNeoPen = AuraNeoPen;
+  AuraUltraSharpie.encode = encode;
+  AuraUltraSharpie.decodePacket = decodePacket;
+  AuraUltraSharpie.PacketParser = PacketParser;
+  AuraUltraSharpie.DotFilter = DotFilter;
+  AuraUltraSharpie.decodeOfflineStrokes = decodeOfflineStrokes;
+  global.AuraUltraSharpie = AuraUltraSharpie;
 })(window);
