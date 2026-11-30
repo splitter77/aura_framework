@@ -118,6 +118,14 @@ The link, messages, shared state, rooms and iframes work between the two tabs. H
 | [`templates/starter/`](templates/starter/) | Starting point for a one-iPhone page |
 | [`templates/two-iphones/`](templates/two-iphones/) | Starting point for a performer / spectator page, in French and English |
 
+### Ready to upload: `standalone/`
+
+[`standalone/`](standalone/) holds every example and template in its own folder: the page as `index.html` and every file it needs next to it (framework, CSS, translations, simulator, device driver). Upload one folder as it is and open its address; `standalone/index.html` lists them all. This folder is generated: after changing an example, a driver or the framework, run:
+
+```bash
+python3 tools/build-standalone.py
+```
+
 ## Files
 
 ```
@@ -130,6 +138,8 @@ devices/            Atom 2, PeekSmith 3, AuraPeek, Nova Pen, Super Ultra Sharpie
 server/             aurakit-devices.php (registerDevice, checkDevice), aurakit-admin.php and a demo to upload (optional, PHP)
 examples/           One short HTML file per feature
 templates/          Pages to copy and start from
+standalone/         Every example in its own folder with all its files, ready to upload (generated)
+tools/              build-standalone.py, which generates standalone/
 docs/API.md         Full reference
 docs/MYSTERBOX.md   MysterBox guide and driver reference
 docs/LUMENDUO.md    Lumen Duo driver reference and protocol
