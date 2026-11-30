@@ -805,6 +805,7 @@ A fake `window.Aura` for desktop browsers. Load it **before** `aurakit.js`. It d
 - Volume buttons: press **+** (or **=**) and **-** while they are watched. Status bar and rotation lock calls are logged and keep their state.
 - Bluetooth: one device, **Mock Sensor** (`id` `MOCK-BLE-0001`, service `FFE0`, characteristic `FFE1`: read returns the last value written, notifications send a counter every second).
 - Bluetooth: a Nova pen, **60BP-MOCK** (`id` `MOCK-NOVA-0001`), found by an unfiltered scan: once connected it writes a random number on a new sheet every few seconds, with real binary frames split across notifications.
+- Bluetooth: a Super Ultra Sharpie, **Neosmartpen_M1-MOCK** (`id` `MOCK-SHARPIE-0001`), found by a scan for its service `19F1`: it speaks NeoLAB protocol 2.0, writes a random number on a new page every 5 seconds once connected, and keeps two notebooks offline. `&sharpie=locked` protects it with the password `1234`.
 - Bluetooth: a PLB, **MA_Pouce_M0CK01** (`id` `MOCK-PLB-0001`), that answers the PLB text commands: hold **B** to press its button (held one second: long press).
 - Bluetooth: a **MysterBox** (`id` `MOCK-MYSTERBOX-0001`) that speaks the binary protocol and draws its screen in a panel: click = tap, drag = swipe, plus BOOT, PWR, shake and turn buttons. `&mysterbox=watch` simulates the Watch.
 - Bluetooth: a Lumen Duo, **Lumen-ZY-Duo** (`id` `MOCK-LUMENDUO-0001`), that speaks the protocol read from its SDK and shows its 160 × 80 display in a panel, with **L** / **R** button presses (single, double, long), a charging toggle and a battery status every 10 seconds.
@@ -816,7 +817,7 @@ The tabs share `localStorage`: a room code saved in one tab is used by the other
 
 ## 19. Device drivers: `devices/`
 
-`devices/aura-atom.js` (Electricks **Atom 2**), `devices/aura-peeksmith.js` (Electricks **PeekSmith 3**) `devices/aura-nova.js` (**Nova Pen**, below), `devices/aura-plb.js` (**PLB**, below), `devices/aura-mysterbox.js` (**MysterBox**, below) and `devices/aura-lumenduo.js` (**Lumen Duo**, below) drive these devices over `window.Aura.bluetooth`. They run in the main frame.
+`devices/aura-atom.js` (Electricks **Atom 2**), `devices/aura-peeksmith.js` (Electricks **PeekSmith 3**) `devices/aura-nova.js` (**Nova Pen**, below), `devices/aura-ultrasharpie.js` (**Super Ultra Sharpie**, below), `devices/aura-plb.js` (**PLB**, below), `devices/aura-mysterbox.js` (**MysterBox**, below) and `devices/aura-lumenduo.js` (**Lumen Duo**, below) drive these devices over `window.Aura.bluetooth`. They run in the main frame.
 
 ```js
 const atom = await AuraAtom.connect({ timeout: 15, lang: 'en' });
@@ -856,6 +857,22 @@ The pen does not advertise its service, so `connect()` scans without a filter an
 | `toSVG({ color, strokeWidth, margin })` | The ink as SVG, in millimetres. |
 
 Events: `point`, `down` (first point of a stroke), `up` (`{ stroke }`), `stroke` (the finished points), `page`, `change`, `stats` (every second), `discovered` (each device seen while scanning), `status` (`scanning`, `connecting`, `connected`, `reconnecting`, `disconnected`), `connect`, `disconnect`. The decoder is exposed for tests: `AuraNova.decodeFrame`, `AuraNova.FrameAssembler`, `AuraNova.StreamProcessor`.
+
+### Super Ultra Sharpie: `devices/aura-ultrasharpie.js`
+
+`AuraUltraSharpie` reads the **Super Ultra Sharpie**, the NeoLAB smartpen (Neo smartpen M1+, and the other NeoLAB pens: N2, M1, Dimo…) on Ncode paper. It is a different product from the Nova Pen above, with its own protocol. It does what `SuperUltraSharpieManager` and `penplugin` do in acaat_swift with the `NISDK3` pod, in a web page. Demo: `examples/ultrasharpie.html`.
+
+```js
+const pen = await AuraUltraSharpie.connect({ lang: 'en' });          // scan 19F1, handshake, password '0000', every notebook
+pen.on('point', ({ x, y, force, page }) => console.log(x, y, force));   // Ncode units (2.371 mm), force 0 to 1
+pen.on('stroke', (points) => console.log('stroke of', points.length, 'points'));
+pen.on('change', () => pen.draw(canvas, { pressure: true }));
+await pen.setBeep(false);
+const notes = await pen.offlineNotes();                          // written while no phone was connected
+const { strokes } = await pen.downloadOffline(notes[0]);
+```
+
+The protocol was ported from the source of NeoLAB's iOS SDK (NISDK3): service `19F1` (write `2BA0`, notify `2BA1`) or `4F99F138-…`, packets `C0 … C1` with `7D` escaping, little-endian numbers, handshake version → settings → password → notebooks, and the SDK's dot filter. A locked pen gets `'0000'` once; if it is refused, `connect()` rejects with `{ code: 'password', left }` and `unlock(code)` finishes the connection. Settings (`setBeep`, `setHover`, `setAutoPowerOff`, `setLedColor`, `setSensitivity`, `setName`, `changePassword`…), offline notebooks (`offlineNotes`, `offlinePages`, `downloadOffline`, `deleteOffline`), ink export (`draw`, `toDataURL`, `toSVG`), events and the byte-level protocol: **[ULTRASHARPIE.md](ULTRASHARPIE.md)**.
 
 ### PLB: `devices/aura-plb.js`
 
