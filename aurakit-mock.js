@@ -13,6 +13,8 @@
  * Glass buttons (experimental): drawn as CSS glass, outlined in pink, where Aura would put the native ones.
  * Bluetooth LE: "Mock Sensor", with a counter notifying every second (service FFE0, characteristic FFE1),
  * "60BP-MOCK", a Nova pen that writes a random number on a new sheet every few seconds (devices/aura-nova.js),
+ * "NWP-F130-MOCK", a Neo smartpen (devices/aura-neosmartpen.js) that writes a number on a new page every 5 s and keeps
+ *   two notebooks offline (&neopen=locked: protected by the password 1234),
  * "MA_Pouce_M0CK01", a PLB thumb button (devices/aura-plb.js): hold B to press its button,
  * "MysterBox" (devices/aura-mysterbox.js), with its screen and buttons in a panel (&mysterbox=watch for the Watch),
  * and "Lumen-ZY-Duo" (devices/aura-lumenduo.js), with its 160 × 80 display and L / R buttons in a panel. */
@@ -218,6 +220,223 @@
     }, 30);
   };
   var novaStop = function () { clearInterval(nova.timer); nova.timer = null; nova.stream = []; };
+
+  // A Neo smartpen (devices/aura-neosmartpen.js): speaks NeoLAB protocol 2.0 (handshake, password, settings,
+  // live dots with a wild dot for the filter, offline notebooks). &neopen=locked: protected by the password 1234.
+  var NEO = { id: 'MOCK-NEO-0001', name: 'NWP-F130-MOCK', rssi: -50 };
+  var NEO_SERVICE = '19F1', NEO_WRITE = '2BA0', NEO_NOTIFY = '2BA1', NEO_128 = '4F99F138-9D53-5BFA-9E50-B147491AFE68';
+  var neoLocked = /[?&]neopen=locked\b/.test(location.search);
+  var neo = {
+    connected: false, notifying: false, ready: false, out: [], timer: null, writeAt: 0, rx: [], esc: false, inside: false,
+    pin: neoLocked ? '1234' : null, retry: 0, maxRetry: 10, page: 1, count: 0, battery: 87, charging: false,
+    autoOff: 20, cap: 1, autoOn: 1, beep: 1, hover: 0, offlineSave: 1, fsr: 0, name: 'NWP-F130-MOCK', sending: null,
+    offline: null
+  };
+  var neoKey = function (u) { var s = String(u || '').toUpperCase(), m = /^0000([0-9A-F]{4})-0000-1000-8000-00805F9B34FB$/.exec(s); return m ? m[1] : s; };
+  var neoMatches = function (o) {
+    o = o || {};
+    if (o.name && o.name !== NEO.name) return false;
+    if (o.namePrefix && NEO.name.indexOf(o.namePrefix) !== 0) return false;
+    if (o.services && o.services.length && !o.services.some(function (s) { var k = neoKey(s); return k === NEO_SERVICE || k === '19F0' || k === NEO_128; })) return false;
+    return true;
+  };
+  var le16 = function (v) { return [v & 255, (v >>> 8) & 255]; };
+  var le32 = function (v) { return [v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255]; };
+  var le64 = function (v) { return le32(v % 4294967296).concat(le32(Math.floor(v / 4294967296))); };
+  var fixedText = function (s, n) { var a = new Array(n).fill(0); new TextEncoder().encode(s).slice(0, n).forEach(function (b, i) { a[i] = b; }); return a; };
+  var neoFrame = function (cmd, payload, err) {
+    var body = [cmd].concat(err == null ? [] : [err], le16(payload.length), payload), out = [0xC0];
+    body.forEach(function (b) { if (b === 0xC0 || b === 0xC1 || b === 0x7D) out.push(0x7D, b ^ 0x20); else out.push(b); });
+    out.push(0xC1);
+    return out;
+  };
+  var neoSend = function (cmd, payload, err) { neo.out.push.apply(neo.out, neoFrame(cmd, payload || [], err)); };
+  var neoAnswer = function (cmd, payload, err) { neoSend(cmd, payload, err || 0); };
+  var neoPump = function () {
+    clearInterval(neo.timer);
+    neo.timer = setInterval(function () {
+      if (neo.out.length && neo.notifying) {
+        var chunk = neo.out.splice(0, 20);   // the pen's notifications are 20 bytes before the MTU grows
+        emit('bluetooth.notification', { id: NEO.id, service: NEO_SERVICE, characteristic: NEO_NOTIFY, value: new DataView(Uint8Array.from(chunk).buffer) });
+      } else if (neo.ready && !neo.sending && Date.now() > neo.writeAt) {
+        neoWrite();
+        neo.writeAt = Date.now() + 5000;
+      }
+    }, 12);
+  };
+  var neoSettings = function () {
+    var d = [neo.pin ? 1 : 0, neo.maxRetry, neo.retry].concat(le64(Date.now()), le16(neo.autoOff), le16(1023),
+      [12, neo.cap, neo.autoOn, neo.beep, neo.hover, (neo.charging ? 0x80 : 0) | neo.battery, neo.offlineSave, neo.fsr, 0, 1],
+      fixedText(neo.name, 16), [0, 0, 0]);
+    while (d.length < 64) d.push(0);
+    return d;
+  };
+  // Digit strokes (DIGITS, 1 × 1 box) → dots every ~0.3 Ncode unit, one stroke per digit.
+  var neoDigits = function (textValue, ox, oy) {
+    var strokes = [];
+    String(textValue).split('').forEach(function (ch, i) {
+      var pts = DIGITS[+ch].map(function (p) { return [ox + i * 9 + p[0] * 6.5, oy + p[1] * 10]; }), dots = [];
+      for (var k = 1; k < pts.length; k++) {
+        var a = pts[k - 1], b = pts[k], steps = Math.max(1, Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.3));
+        for (var j = k === 1 ? 0 : 1; j <= steps; j++) {
+          dots.push({ x: a[0] + (b[0] - a[0]) * j / steps + Math.random() * 0.05, y: a[1] + (b[1] - a[1]) * j / steps + Math.random() * 0.05, force: 300 + Math.round(Math.random() * 400) });
+        }
+      }
+      strokes.push(dots);
+    });
+    return strokes;
+  };
+  var neoDot = function (d, withCount) {
+    var x = Math.max(0, d.x), y = Math.max(0, d.y), fx = Math.round((x % 1) * 100) % 100, fy = Math.round((y % 1) * 100) % 100;
+    return (withCount ? [neo.count++ & 255] : []).concat([d.dt == null ? 8 : d.dt], le16(d.force), le16(Math.floor(x)), le16(Math.floor(y)), [fx, fy, 90, 90], le16(0));
+  };
+  var NEO_SECTION = 3, NEO_OWNER = 27, NEO_NOTE = 603;
+  var neoWrite = function () {
+    var n = 1 + Math.floor(Math.random() * 99);
+    neo.page++;
+    log('Neo smartpen writes', n, 'on page', neo.page, '(notebook ' + NEO_SECTION + '.' + NEO_OWNER + '.' + NEO_NOTE + ')');
+    neoDigits(n, 20 + Math.random() * 10, 30 + Math.random() * 10).forEach(function (dots, s) {
+      neoSend(0x69, [neo.count++ & 255].concat(le64(Date.now()), [0], le32(0xFF000000)));
+      neoSend(0x6B, [neo.count++ & 255].concat(le32(((NEO_SECTION << 24) | NEO_OWNER) >>> 0), le32(NEO_NOTE), le32(neo.page)));
+      dots.forEach(function (d, i) {
+        neoSend(0x6C, neoDot(d, true));
+        if (s === 0 && i === 12) neoSend(0x6C, neoDot({ x: d.x + 40, y: d.y + 40, force: d.force }, true));   // a wild dot: the filter drops it
+      });
+      neoSend(0x6A, [neo.count++ & 255].concat(le64(Date.now()), le16(dots.length), le16(0), le16(0), le16(0), le16(0)));
+    });
+  };
+  // Two notebooks stored "offline" in the pen, as if written while no phone was connected.
+  var neoOfflineInit = function () {
+    var t = Date.now() - 3600 * 1000;
+    neo.offline = [
+      { section: NEO_SECTION, owner: NEO_OWNER, note: NEO_NOTE, pages: { 1: neoDigits('2026', 15, 20), 2: neoDigits('7', 30, 40) }, t: t },
+      { section: NEO_SECTION, owner: NEO_OWNER, note: 610, pages: { 5: neoDigits('42', 25, 25) }, t: t + 600000 },
+    ];
+  };
+  neoOfflineInit();
+  var neoStrokeBytes = function (book, pageList) {
+    var out = [], count = 0, t = book.t;
+    Object.keys(book.pages).forEach(function (p) {
+      if (pageList.length && pageList.indexOf(+p) < 0) return;
+      book.pages[p].forEach(function (dots) {
+        var down = t, body = [];
+        dots.forEach(function (d) {
+          var b = neoDot({ x: d.x, y: d.y, force: d.force, dt: 10 }, false).concat([0, 0]);
+          b.push(b.reduce(function (s, v) { return s + v; }, 0) & 255);
+          body.push.apply(body, b);
+          t += 10;
+        });
+        out.push.apply(out, le32(+p).concat(le64(down), le64(t), [0], le32(0xFF000000), le16(dots.length), body));
+        count++;
+        t += 400;
+      });
+    });
+    return { bytes: out, count: count };
+  };
+  var deflate = function (bytes) {
+    var stream = new Blob([Uint8Array.from(bytes)]).stream().pipeThrough(new CompressionStream('deflate'));
+    return new Response(stream).arrayBuffer().then(function (b) { return Array.from(new Uint8Array(b)); });
+  };
+  var neoOffline = function (p) {
+    var option = p[0], zip = p[1] && typeof CompressionStream === 'function', so = (p[2] | (p[3] << 8) | (p[4] << 16) | (p[5] << 24)) >>> 0;
+    var note = (p[6] | (p[7] << 8) | (p[8] << 16) | (p[9] << 24)) >>> 0, pageCount = p[10] | (p[11] << 8), pages = [];
+    for (var i = 0; i < pageCount; i++) pages.push((p[14 + i * 4] | (p[15 + i * 4] << 8) | (p[16 + i * 4] << 16) | (p[17 + i * 4] << 24)) >>> 0);
+    var book = neo.offline.filter(function (b) { return b.note === note && ((b.section << 24) | b.owner) >>> 0 === so >>> 0; })[0];
+    if (!book) return neoAnswer(0xA3, [], 1);
+    // One packet per stroke, so the transfer has a start, a middle and an end.
+    var groups = [];
+    Object.keys(book.pages).forEach(function (pg) {
+      if (pages.length && pages.indexOf(+pg) < 0) return;
+      book.pages[pg].forEach(function (dots) { var one = {}; one[pg] = [dots]; groups.push(neoStrokeBytes({ pages: one, t: book.t }, [])); });
+    });
+    var total = groups.reduce(function (s, g) { return s + g.bytes.length; }, 0);
+    neoAnswer(0xA3, le32(groups.length).concat(le32(total), [zip ? 1 : 0]));
+    if (!groups.length) return;
+    log('Neo smartpen: sends notebook', note, '(' + groups.length + ' strokes' + (zip ? ', compressed)' : ')'));
+    neo.sending = { groups: groups, index: 0, zip: zip, so: so, note: note, book: book, remove: option === 1, pages: pages };
+    neoOfflineNext();
+  };
+  var neoOfflineNext = function () {
+    var s = neo.sending, g = s.groups[s.index];
+    var position = s.index === 0 ? 0 : s.index === s.groups.length - 1 ? 2 : 1;
+    if (s.groups.length === 1) position = 2;
+    (s.zip ? deflate(g.bytes) : Promise.resolve(g.bytes)).then(function (data) {
+      neoSend(0x24, le16(s.index).concat([s.zip ? 1 : 0], le16(g.bytes.length), le16(s.zip ? data.length : 0), [position],
+        le32(s.so), le32(s.note), le16(g.count), data));
+    });
+  };
+  var neoCommand = function (b) {
+    var cmd = b[0], ack = cmd === 0xA4, at = ack ? 2 : 1, len = b[at] | (b[at + 1] << 8), p = b.slice(at + 2, at + 2 + len);
+    var u32At = function (i) { return (p[i] | (p[i + 1] << 8) | (p[i + 2] << 16) | (p[i + 3] << 24)) >>> 0; };
+    if (cmd !== 0xA4) log('Neo smartpen request 0x' + cmd.toString(16));
+    if (cmd === 0x01) {
+      var v = fixedText('NWP-F130', 16).concat(fixedText('1.10.0', 16), fixedText('2.22', 8), fixedText('Mock Neo', 16), le16(1), [0x9c, 0x7b, 0xd2, 0x01, 0x02, 0x03], [0, 0, 0, 0, 0, 1]);
+      neoAnswer(0x81, v);
+    } else if (cmd === 0x04) neoAnswer(0x84, neoSettings());
+    else if (cmd === 0x02) {
+      var pin = new TextDecoder().decode(Uint8Array.from(p.filter(function (x) { return x; })));
+      if (!neo.pin || pin === neo.pin) { neo.retry = 0; neoAnswer(0x82, [1, 0, neo.maxRetry]); }
+      else if (++neo.retry >= neo.maxRetry) { neo.pin = null; neo.retry = 0; neoOfflineInit(); neo.offline = []; neoAnswer(0x82, [2, neo.maxRetry, neo.maxRetry]); }
+      else { log('Neo smartpen: wrong password (' + neo.retry + '/' + neo.maxRetry + ')' + (neoLocked ? ' — the mock password is 1234' : '')); neoAnswer(0x82, [0, neo.retry, neo.maxRetry]); }
+    } else if (cmd === 0x03) {
+      var dec = function (from) { return new TextDecoder().decode(Uint8Array.from(p.slice(from, from + 16).filter(function (x) { return x; }))); };
+      if ((neo.pin || '0000') === dec(1)) { neo.pin = dec(17) === '0000' ? null : dec(17); neo.retry = 0; neoAnswer(0x83, [0, neo.maxRetry]); }
+      else { neo.retry++; neoAnswer(0x83, [neo.retry, neo.maxRetry], 1); }
+    } else if (cmd === 0x05) {
+      var type = p[0];
+      if (type === 2) neo.autoOff = p[1] | (p[2] << 8);
+      else if (type === 3) neo.cap = p[1]; else if (type === 4) neo.autoOn = p[1]; else if (type === 5) neo.beep = p[1];
+      else if (type === 6) neo.hover = p[1]; else if (type === 7) neo.offlineSave = p[1]; else if (type === 9) neo.fsr = p[1];
+      else if (type === 12) neo.name = new TextDecoder().decode(Uint8Array.from(p.slice(2, 2 + p[1])));
+      else if (type === 8) log('Neo smartpen LED colour #' + [p[4], p[3], p[2]].map(function (x) { return (x < 16 ? '0' : '') + x.toString(16); }).join(''));
+      if (type === 13) neoAnswer(0x85, [type, 1], 1);   // an FSR pen: no FSC sensitivity
+      else neoAnswer(0x85, [type, 0]);
+    } else if (cmd === 0x11) {
+      neoAnswer(0x91, []);
+      neo.ready = true; neo.writeAt = Date.now() + 1500;
+      log('Neo smartpen ready: it writes a number on a new page every 5 s');
+    } else if (cmd === 0x07) { var si = [1, 0, 0, 0, 0].concat(le32(0)); while (si.length < 128) si.push(0); neoAnswer(0x87, si); }
+    else if (cmd === 0x06) neoAnswer(0x86, [1, 0]);
+    else if (cmd === 0x21) {
+      var list = neo.offline.filter(function (bk) { return u32At(0) === 0xFFFFFFFF || ((bk.section << 24) | bk.owner) >>> 0 === u32At(0); });
+      var entries = list.map(function (bk) { return le32(((bk.section << 24) | bk.owner) >>> 0).concat(le32(bk.note)); });
+      neoAnswer(0xA1, le16(list.length).concat([].concat.apply([], entries)));
+    } else if (cmd === 0x22) {
+      var bk = neo.offline.filter(function (x) { return x.note === u32At(4); })[0], pgs = bk ? Object.keys(bk.pages).map(Number) : [];
+      neoAnswer(0xA2, le32(u32At(0)).concat(le32(u32At(4)), le16(pgs.length), [].concat.apply([], pgs.map(le32))));
+    } else if (cmd === 0x23) neoOffline(p);
+    else if (cmd === 0xA4) {
+      var s = neo.sending;
+      if (!s) return;
+      var more = p[2] === 1 && s.index < s.groups.length - 1;
+      if (more) { s.index++; neoOfflineNext(); return; }
+      if (s.remove) neo.offline = neo.offline.filter(function (x) { return x !== s.book; });
+      neo.sending = null;
+      log('Neo smartpen: offline transfer finished' + (s.remove ? ', notebook erased' : ''));
+    } else if (cmd === 0x25) {
+      var cnt = p[4], ids = [];
+      for (var i = 0; i < cnt; i++) ids.push(u32At(5 + i * 4));
+      neo.offline = neo.offline.filter(function (x) { return ids.indexOf(x.note) < 0; });
+      neoAnswer(0xA5, [cnt].concat.apply([cnt], ids.map(le32)));
+    } else if (cmd === 0x27) {
+      var b2 = neo.offline.filter(function (x) { return x.note === u32At(4); })[0], c2 = p[8], removed = [];
+      for (var k = 0; k < c2; k++) { var pg = u32At(9 + k * 4); if (b2) delete b2.pages[pg]; removed.push(pg); }
+      if (b2 && !Object.keys(b2.pages).length) neo.offline = neo.offline.filter(function (x) { return x !== b2; });
+      neoAnswer(0xA7, [c2].concat.apply([c2], removed.map(le32)));
+    }
+  };
+  var neoReceive = function (bytes) {
+    for (var i = 0; i < bytes.length; i++) {
+      var x = bytes[i];
+      if (x === 0xC0) { neo.rx = []; neo.esc = false; neo.inside = true; }
+      else if (x === 0xC1) { if (neo.inside && neo.rx.length >= 3) neoCommand(neo.rx); neo.rx = []; neo.inside = false; }
+      else if (!neo.inside) continue;
+      else if (x === 0x7D) neo.esc = true;
+      else if (neo.esc) { neo.rx.push(x ^ 0x20); neo.esc = false; }
+      else neo.rx.push(x);
+    }
+  };
+  var neoReset = function () { neo.connected = neo.notifying = neo.ready = false; neo.sending = null; neo.out = []; neo.rx = []; clearInterval(neo.timer); };
 
   // A PLB (Marc-Antoine's thumb button, Nordic UART): answers its text commands; hold B to press the button.
   var PLB = { id: 'MOCK-PLB-0001', name: 'MA_Pouce_M0CK01', rssi: -45 };
@@ -787,7 +1006,8 @@
       },
       scan: function (o) {
         clearInterval(scanTimer);
-        var found = [DEV, NOVA, PLB, BOX, LUM].filter(function (d) {
+        var found = [DEV, NOVA, NEO, PLB, BOX, LUM].filter(function (d) {
+          if (d === NEO) return neoMatches(o);
           if (d === LUM) return !o || ((!o.name || o.name === LUM.name) && (!o.namePrefix || LUM.name.indexOf(o.namePrefix) === 0) && !(o.services && o.services.length));
           if (d === BOX) return !o || ((!o.name || o.name === BOX.name) && (!o.namePrefix || BOX.name.indexOf(o.namePrefix) === 0) && !(o.services && o.services.length));
           if (d === PLB) return !(o && o.services && o.services.length) || o.services.map(function (s) { return String(s).toUpperCase(); }).indexOf(NUS) >= 0;
@@ -819,6 +1039,14 @@
             { uuid: boxId(4), properties: ['read'] }, { uuid: boxId(5), properties: ['writeWithoutResponse'] },
             { uuid: boxId(6), properties: ['notify', 'read'] }] }] });
         }
+        if (id === NEO.id) {
+          neoReset();
+          neo.connected = true;
+          neoPump();
+          log('Neo smartpen connected' + (neo.pin ? ' (locked: the password is 1234)' : ''));
+          return ok({ id: NEO.id, name: NEO.name, services: [{ uuid: NEO_SERVICE, characteristics: [
+            { uuid: NEO_WRITE, properties: ['write', 'writeWithoutResponse'] }, { uuid: NEO_NOTIFY, properties: ['notify'] }] }] });
+        }
         if (id === NOVA.id) {
           nova.connected = true;
           return ok({ id: NOVA.id, name: NOVA.name, services: [{ uuid: NOVA_SERVICE, characteristics: [{ uuid: '69400002-B5A3-F393-E0A9-E50E24DCCA99', properties: ['write'] }, { uuid: NOVA_NOTIFY, properties: ['notify'] }] }] });
@@ -843,6 +1071,11 @@
           boxReset();
           return ok().then(function () { if (was) emit('bluetooth.disconnected', { id: BOX.id }); });
         }
+        if (id === NEO.id) {
+          var wasNeo = neo.connected;
+          neoReset();
+          return ok().then(function () { if (wasNeo) emit('bluetooth.disconnected', { id: NEO.id }); });
+        }
         if (id === NOVA.id) { nova.connected = false; novaStop(); return ok(); }
         if (id === PLB.id) { plb.connected = plb.notifying = false; return ok(); }
         connected = false; clearInterval(notifyTimer); return ok();
@@ -855,6 +1088,11 @@
       },
       write: function (id, s, c, data, o) {
         if (id === BOX.id) return boxWrite(c, data, o);
+        if (id === NEO.id) {
+          if (!neo.connected) return fail('Aura: device is not connected.');
+          if (neoKey(c) === NEO_WRITE) neoReceive(bytes(data));
+          return ok();
+        }
         if (id === LUM.id) {
           if (!lum.connected) return fail('Aura: device is not connected.');
           var lb = bytes(data);
@@ -878,6 +1116,7 @@
           setTimeout(lumStatus, 300);
           return ok();
         }
+        if (id === NEO.id) { if (!neo.connected) return fail('Aura: device is not connected.'); neo.notifying = true; return ok(); }
         if (id === NOVA.id) { if (!nova.connected) return fail('Not connected.'); novaStart(); return ok(); }
         if (id === PLB.id) { if (!plb.connected) return fail('Not connected.'); plb.notifying = true; return ok(); }
         if (!connected) return fail('Not connected.');
@@ -890,7 +1129,7 @@
       },
       stopNotifications: function (id, service, characteristic) {
         if (id === BOX.id) return boxOp('notify', characteristic, function (char) { box[char === boxId(3) ? 'events' : 'imu'] = false; });
-        if (id === LUM.id) lum.notifying = false; else if (id === PLB.id) plb.notifying = false; else if (id === NOVA.id) novaStop(); else clearInterval(notifyTimer); return ok(); },
+        if (id === NEO.id) neo.notifying = false; else if (id === LUM.id) lum.notifying = false; else if (id === PLB.id) plb.notifying = false; else if (id === NOVA.id) novaStop(); else clearInterval(notifyTimer); return ok(); },
     },
     peer: {
       host: function (o) {
