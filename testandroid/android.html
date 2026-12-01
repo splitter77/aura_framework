@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Test Android · Android</title>
+  <link rel="stylesheet" href="aurakit-ui.css">
+  <script src="aura-android-link.js"></script>
+  <script src="dessin.js"></script>
+  <style>
+    #msgs { min-height: 90px; max-height: 32vh; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
+    .bubble { max-width: 78%; padding: 8px 12px; border-radius: 18px; background: var(--ak-surface-2); align-self: flex-start; word-break: break-word; }
+    .bubble.me { background: var(--ak-accent); align-self: flex-end; }
+    .state { display: inline-flex; align-items: center; gap: 8px; font-size: 15px; }
+    .state .ak-dot.on { background: var(--ak-green, #30d158); }
+    .counter { display: flex; align-items: center; justify-content: center; gap: 16px; }
+    .counter .ak-big { padding: 8px; min-width: 2.5ch; }
+    .counter button { width: 64px; height: 64px; font-size: 28px; border-radius: 50%; }
+    #log { max-height: 160px; }
+    #warning { display: none; background: #3a1d1d; color: #ff9f99; }
+    code { font-size: 14px; }
+    .top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .top h1 { margin: 0; }
+    .top .ak-btn { color: #fff; text-decoration: none; display: inline-flex; align-items: center; white-space: nowrap; }
+    [hidden] { display: none !important; }
+    #board { display: block; width: min(100%, 560px, 62vh * 3 / 4); margin: 10px auto; aspect-ratio: 3 / 4; background: #fff; border-radius: 14px; touch-action: none; }
+    .tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: center; }
+    .swatch { width: 34px; height: 34px; border-radius: 50%; border: 3px solid transparent; padding: 0; }
+    .swatch[aria-pressed="true"] { border-color: var(--ak-text, #fff); }
+    .tools .ak-btn { padding: 8px 12px; }
+  </style>
+</head>
+<body class="ak">
+  <div class="top">
+    <h1>🤖 Android</h1>
+    <button class="ak-btn primary" id="toDraw" type="button">✏️ Dessin</button>
+  </div>
+  <p class="ak-muted">Ouvrez d'abord <code>aura.html</code> dans Aura sur l'iPhone, puis touchez « Connecter » et choisissez <b>iPhone</b> dans la liste.</p>
+  <div class="ak-card" id="warning"></div>
+  <div class="ak-card">
+    <div class="ak-row">
+      <span>Salon</span>
+      <input class="ak-input" id="room" autocomplete="off" style="flex:1;min-width:0">
+    </div>
+    <div class="ak-row" style="margin-top:10px">
+      <button class="ak-btn primary" id="connect" style="flex:1">Connecter</button>
+      <button class="ak-btn" id="disconnect" style="flex:1" disabled>Déconnecter</button>
+    </div>
+    <p style="margin:10px 0 0"><span class="state"><span class="ak-dot" id="dot"></span><span id="status">déconnecté</span></span></p>
+  </div>
+
+  <div id="viewChat">
+
+  <h2>Messages</h2>
+  <div class="ak-card" id="msgs"></div>
+  <form id="form" class="ak-row">
+    <input class="ak-input" id="text" autocomplete="off" placeholder="Message pour l'iPhone" style="flex:3">
+    <button class="ak-btn primary" data-peer disabled>Envoyer</button>
+  </form>
+
+  <h2>Sur l'iPhone</h2>
+  <div class="ak-grid">
+    <button class="ak-btn" id="buzz" data-peer disabled>📳 Faire vibrer</button>
+    <button class="ak-btn" id="ping" data-peer disabled>⏱ Aller-retour</button>
+  </div>
+
+  <h2>Compteur partagé</h2>
+  <div class="ak-card counter">
+    <button class="ak-btn" id="minus">−</button>
+    <div class="ak-big" id="count">0</div>
+    <button class="ak-btn" id="plus">+</button>
+  </div>
+  </div>
+
+  <div id="viewDraw" hidden>
+    <canvas id="board"></canvas>
+    <div class="tools">
+      <span id="swatches" class="tools"></span>
+      <button class="ak-btn" id="size" type="button">Trait fin</button>
+      <button class="ak-btn" id="undo" type="button">↶ Annuler</button>
+      <button class="ak-btn" id="clear" type="button">🗑 Effacer tout</button>
+    </div>
+  </div>
+
+  <h2>Journal</h2>
+  <pre class="ak-log" id="log"></pre>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const log = (s) => { $('log').textContent = new Date().toLocaleTimeString() + '  ' + s + '\n' + $('log').textContent; };
+    const warn = (s) => { $('warning').textContent = s; $('warning').style.display = s ? 'block' : 'none'; };
+    const params = new URLSearchParams(location.search);
+    const mock = params.get('mock') === 'join';
+
+    // Shared drawing (dessin.js), in the « Dessin » view of this page; attached to each new link in makeLink().
+    const drawing = new SharedDrawing({ canvas: $('board'), host: false, swatches: $('swatches'), sizeButton: $('size'), undoButton: $('undo'), clearButton: $('clear') });
+    // « Dessin » switches the view inside this page: the Bluetooth link stays open (no reload, no new choice).
+    const showDraw = (on) => {
+      $('viewChat').hidden = on; $('viewDraw').hidden = !on;
+      $('toDraw').textContent = on ? '💬 Messages' : '✏️ Dessin';
+      if (on) drawing.resize();
+    };
+    $('toDraw').onclick = () => showDraw($('viewDraw').hidden);
+    if (location.hash === '#dessin') showDraw(true);
+    $('room').value = params.get('room') || 'testandroid';
+
+    if (!mock && !AuraAndroidLink.isSupported()) {
+      warn(window.isSecureContext
+        ? "Web Bluetooth est indisponible dans ce navigateur : ouvrez cette page dans Chrome sur Android (pas Firefox, pas un iPhone)."
+        : "Cette page doit être servie en HTTPS pour accéder au Bluetooth.");
+    }
+
+    let link = null;
+    const STATUS = { idle: 'déconnecté', searching: 'recherche de l’iPhone…', choosing: 'choix de l’appareil…', connecting: 'connexion…', connected: 'connecté',
+      reconnecting: 'reconnexion…', disconnected: 'déconnecté', error: 'erreur' };
+    const refresh = (attempt) => {
+      const on = !!(link && link.connected);
+      $('status').textContent = (link ? STATUS[link.status] || link.status : STATUS.idle) + (attempt ? ' #' + attempt : '') +
+        (on && link.peer ? ' · ' + link.peer.name : '') + (link && link.status === 'error' && link.error ? ' — ' + link.error : '');
+      $('dot').classList.toggle('on', on);
+      document.querySelectorAll('[data-peer]').forEach((b) => { b.disabled = !on; });
+      // « Connecter » stays usable while the page searches by itself: it opens Chrome's list at once.
+      const st = link ? link.status : 'idle';
+      $('connect').disabled = ['choosing', 'connecting', 'connected'].includes(st);
+      $('disconnect').disabled = !['searching', 'choosing', 'connecting', 'connected', 'reconnecting'].includes(st);
+      $('room').disabled = st === 'connected';
+    };
+
+    // The Aura page asks to buzz this phone
+    // Chrome refuses vibrations until the page has been touched once (with the automatic connection, it may not have been).
+    const vibrate = (pattern) => { if (navigator.vibrate && (!navigator.userActivation || navigator.userActivation.hasBeenActive)) navigator.vibrate(pattern); };
+
+    const add = (text, me) => {
+      const b = document.createElement('div');
+      b.className = 'bubble' + (me ? ' me' : '');
+      b.textContent = text;
+      $('msgs').appendChild(b);
+      $('msgs').scrollTop = 1e9;
+    };
+
+    function makeLink() {
+      // One link per room; the same messages and shared state as AuraKit.link() in the Aura page.
+      link = new AuraAndroidLink({ room: $('room').value, name: 'Android', mock });
+      drawing.attach(link);
+      link.on('status', (s, err, attempt) => refresh(attempt));
+      link.on('connect', ({ name }) => { log('connecté à ' + name); vibrate(60); });
+      link.on('disconnect', () => log('déconnecté'));
+      link.on('log', (s) => log('🔵 ' + s));          // each Bluetooth step, to see where it stops
+      link.onMessage('chat', (text) => { add(text, false); vibrate(30); });
+      link.onMessage('buzz', () => { vibrate([80, 60, 80]); log("l'iPhone fait vibrer l'Android"); });
+      link.answer('ping', (t) => t);
+      const count = link.shared('count', 0);
+      count.subscribe((v, { local }) => { $('count').textContent = v; if (!local) vibrate(20); });
+      $('plus').onclick = () => count.update((n) => n + 1);
+      $('minus').onclick = () => count.update((n) => n - 1);
+      return link;
+    }
+
+    $('connect').onclick = async () => {
+      warn('');
+      // A new room means a new Bluetooth service: start from a fresh link (and a fresh device choice).
+      if (!link || link.room !== $('room').value.trim().toLowerCase()) { if (link) link.disconnect(); makeLink(); }
+
+      try {
+        log('service du salon : ' + await AuraAndroidLink.serviceUUID(link.room).catch(() => '?'));
+        await link.connect();
+      } catch (e) { warn(e.message); log('⚠️ ' + e.message); refresh(); }
+    };
+    $('disconnect').onclick = () => link && link.disconnect();
+
+    $('form').onsubmit = async (e) => {
+      e.preventDefault();
+      const text = $('text').value.trim();
+      if (text && link && await link.send('chat', text)) { add(text, true); $('text').value = ''; }
+    };
+    $('buzz').onclick = () => link.send('buzz');
+    $('ping').onclick = async () => {
+      const t0 = performance.now();
+      try { await link.request('ping', Date.now(), { timeout: 8000 }); log('aller-retour : ' + Math.round(performance.now() - t0) + ' ms'); }
+      catch (e) { log('⚠️ ' + e.message); }
+    };
+    refresh();
+    if (mock) log('simulation : ouvrez aura.html?mock=host dans un autre onglet');
+
+    // Automatic connection: on load, reconnect without a tap to the iPhone chosen last time.
+    // The very first time, Chrome needs « Connecter » and a choice in its list.
+    makeLink();
+    link.autoConnect().then((ok) => {
+      if (!ok && !link.connected && link.status !== 'choosing') log('Touchez « Connecter » et choisissez « iPhone » (la première fois seulement).');
+    });
+  </script>
+</body>
+</html>
