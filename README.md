@@ -118,6 +118,10 @@ The link, messages, shared state, rooms and iframes work between the two tabs. H
 | [`templates/starter/`](templates/starter/) | Starting point for a one-iPhone page |
 | [`templates/two-iphones/`](templates/two-iphones/) | Starting point for a performer / spectator page, in French and English |
 
+## Standalone folder
+
+[`standalone/`](standalone/) holds every example and template with all the files they need (AuraKit, styles, translations, simulator, device drivers), with the paths rewritten so the folder works on its own: copy it to any HTTPS server, or run `python3 -m http.server 8770` inside it and open `http://localhost:8770/?mock=host`. It is generated: after changing the framework, the examples or the templates, run `scripts/build-standalone.sh` again.
+
 ## Files
 
 ```
