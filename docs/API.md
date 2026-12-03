@@ -443,6 +443,7 @@ In the simulator (`?mock=host`), toolbars are logged to the console and `Aura._m
 ```js
 await AuraKit.camera.open({ facing: 'environment', video: document.querySelector('video') });
 await AuraKit.camera.torch(true);
+await AuraKit.camera.torch.level(0.3);                           // torch power, 0 to 1 (Aura)
 const jpeg = await AuraKit.camera.snapshot({ maxSize: 240 });   // data URL, small enough for link.send()
 AuraKit.camera.close();
 ```
@@ -451,10 +452,13 @@ AuraKit.camera.close();
 | --- | --- |
 | `open({ facing = 'environment', audio = false, video })` | Opens the camera (`'user'` = front) and shows it in `video` if given. Resolves to the `MediaStream`. |
 | `torch(on = true)` | Turns the torch on or off, opening the back camera if needed. Resolves to the state reported by the camera. |
-| `hasTorch()` | `true` if the open camera has a torch. |
+| `torch.level(value)` | Torch power from `0` (off) to `1` (strongest available). Resolves to the level applied. Without an argument, resolves to the current level. In Aura it is set natively, with no camera opened; iOS may cap it when the iPhone is hot. Elsewhere the web only knows on/off: any level above 0 turns the torch fully on. |
+| `hasTorch()` | `true` if Aura's native torch is available or the open camera has a torch. |
 | `snapshot({ maxSize = 240, quality = 0.7, type = 'image/jpeg' })` | Data URL of the current frame, scaled down to `maxSize` px. |
 | `close()` | Stops the camera. |
 | `stream`, `facing`, `video`, `track()` | Current stream, side, video element, video track. |
+
+In Aura, `torch()` and `torch.level()` drive the torch natively when the page has no back camera open (no camera permission needed). With a back camera open, `torch()` uses its `torch` constraint.
 
 These use the standard web APIs; Aura adds the iOS permissions they need. Microphone and location work with the standard APIs too (`getUserMedia({ audio: true })`, `navigator.geolocation`).
 
@@ -959,7 +963,7 @@ AuraKit is built on the bridge that Aura Browser and the App Clip inject into tr
 
 | Function | Returns |
 | --- | --- |
-| `Aura.capabilities()` | `{ version, appClip, haptics, customHaptics, bluetooth, peer, proximity, deviceInfo, statusBar, orientationLock, systemGestures, volumeButtons, glass, liquidGlass, contacts, keyboard, flic }` (a key is missing on older Aura versions) |
+| `Aura.capabilities()` | `{ version, appClip, haptics, customHaptics, bluetooth, peer, proximity, deviceInfo, statusBar, orientationLock, systemGestures, volumeButtons, glass, liquidGlass, contacts, keyboard, flic, torch }` (a key is missing on older Aura versions) |
 | `Aura.deviceInfo()` | `{ userId, vendorId, model, systemName, systemVersion, appClip, modelIdentifier, modelName, idiom, screen, appearance, locale }` (see [section 13](#13-device-info-aurakitdevice); older Aura versions return only the first six) |
 | `Aura.haptic(type, options)` / `Aura.haptic({ type: 'pattern', events })` | `impact` (`style`, `intensity`), `notification` (`style`), `selection`, or a pattern. |
 | `Aura.prepareHaptics()` | — |
@@ -969,6 +973,7 @@ AuraKit is built on the bridge that Aura Browser and the App Clip inject into tr
 | `Aura.peer.send(data, { to })` | Strings → `text`, `ArrayBuffer` / typed arrays → `binary`, anything else → `json`. 64 KB max. |
 | `Aura.peer.peers()` / `Aura.peer.leave()` | `[{ id, name }]` / — |
 | `Aura.proximity.start()` / `stop()` | `{ supported, near }` / — |
+| `Aura.torch.set(level)` / `on(level = 1)` / `off()` / `get()` | `{ supported, on, level, available }` (level 0 to 1, 0 = off) |
 | `Aura.statusBar.set({ hidden, transparent })` / `show({ transparent })` / `hide()` / `get()` | `{ hidden, transparent, fullScreen }` |
 | `Aura.orientation.lock(name)` / `unlock()` / `get()` | `{ orientation, locked }` |
 | `Aura.systemGestures.defer(edges = 'all')` / `allow()` / `reset()` / `get()` | `{ deferred, default }`. `edges`: `'all'` or some of `'top'`, `'bottom'`, `'left'`, `'right'`. |

@@ -798,7 +798,7 @@
     version: 1,
     capabilities: function () {
       return ok({ version: 1, appClip: appClip, haptics: true, customHaptics: true, bluetooth: true, peer: true, proximity: true, deviceInfo: true,
-        statusBar: true, orientationLock: true, systemGestures: true, volumeButtons: true, glass: true, liquidGlass: false, contacts: true, keyboard: true, flic: true });
+        statusBar: true, orientationLock: true, systemGestures: true, volumeButtons: true, glass: true, liquidGlass: false, contacts: true, keyboard: true, flic: true, torch: true });
     },
     deviceInfo: function () {
       var dark = !!(window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches);
@@ -911,6 +911,20 @@
         return flicChanged();
       },
     },
+    torch: (function () {
+      var level = 0;
+      var state = function () { return ok({ supported: true, on: level > 0, level: level, available: true }); };
+      return {
+        set: function (v) {
+          v = Number(v); level = isFinite(v) ? Math.min(1, Math.max(0, v)) : 1;
+          log('torch ' + (level > 0 ? 'on at ' + Math.round(level * 100) + ' %' : 'off'));
+          return state();
+        },
+        on: function (v) { return this.set(v === undefined ? 1 : v); },
+        off: function () { return this.set(0); },
+        get: state,
+      };
+    })(),
     proximity: {
       start: function () { proxOn = true; log('proximity watched — press P to cover / uncover the sensor'); return ok({ supported: true, near: near }); },
       stop: function () { proxOn = false; return ok(); },

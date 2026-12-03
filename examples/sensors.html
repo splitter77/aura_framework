@@ -35,6 +35,8 @@
       <button class="ak-btn" id="torch" data-en="🔦 Torch">🔦 Flash</button>
       <button class="ak-btn" id="snap" data-en="📸 Send">📸 Envoyer</button>
     </div>
+    <label class="ak-muted" for="torchLevel" data-en="Torch power">Puissance du flash</label>
+    <input type="range" id="torchLevel" min="0" max="100" value="0" style="width:100%">
     <video id="video" muted playsinline></video>
     <img id="photo" hidden alt="">
   </div>
@@ -68,8 +70,14 @@
       catch (e) { AuraUI.toast(e.message); }
     };
     $('torch').onclick = async () => {
-      try { torchOn = await AuraKit.camera.torch(!torchOn); }
+      try { torchOn = await AuraKit.camera.torch(!torchOn); $('torchLevel').value = torchOn ? 100 : 0; }
       catch (e) { AuraUI.toast(e.message); }
+    };
+    $('torchLevel').oninput = async (ev) => {
+      try {
+        const level = await AuraKit.camera.torch.level(ev.target.value / 100);
+        torchOn = level > 0;
+      } catch (e) { AuraUI.toast(e.message); }
     };
     $('snap').onclick = async () => {
       try {

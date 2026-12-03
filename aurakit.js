@@ -72,7 +72,8 @@
     'volumeButtons.start', 'volumeButtons.stop', 'contact.add',
     'bluetooth.state', 'bluetooth.requestDevice', 'bluetooth.scan', 'bluetooth.stopScan', 'bluetooth.connect',
     'bluetooth.disconnect', 'bluetooth.read', 'bluetooth.write', 'bluetooth.startNotifications', 'bluetooth.stopNotifications',
-    'flic.start', 'flic.state', 'flic.pair', 'flic.cancelPairing', 'flic.arm', 'flic.mode', 'flic.connect', 'flic.disconnect', 'flic.forget'];
+    'flic.start', 'flic.state', 'flic.pair', 'flic.cancelPairing', 'flic.arm', 'flic.mode', 'flic.connect', 'flic.disconnect', 'flic.forget',
+    'torch.set', 'torch.get'];
 
   function callNative(path, args) {
     var A = native();
@@ -1033,23 +1034,20 @@
       quiet(video.play());
     },
     track: function () { return camera.stream ? camera.stream.getVideoTracks()[0] : null; },
+    /** true if the torch can be used: Aura's native torch, or the open camera's. */
     hasTorch: function () {
+      if (env && env.available && env.caps && env.caps.torch) return true;
       var t = camera.track();
       var c = t && t.getCapabilities ? t.getCapabilities() : null;
       return !!(c && c.torch);
     },
-    /** Torch on/off (opens the back camera if needed). Resolves to the reported torch state. */
-    torch: async function (on) {
-      if (on === undefined) on = true;
-      if (!camera.stream || camera.facing !== 'environment') {
-        if (!on) return false;
-        await camera.open({ facing: 'environment' });
-      }
-      var track = camera.track();
-      await track.applyConstraints({ advanced: [{ torch: !!on }] });
-      var s = track.getSettings ? track.getSettings() : {};
-      return s.torch === undefined ? !!on : !!s.torch;
-    },
+    /**
+     * Torch on/off. Resolves to the reported torch state.
+     * In Aura, with no back camera open on the page, the torch is driven natively (no camera, no permission prompt);
+     * otherwise through the camera's `torch` constraint (opens the back camera if needed).
+     * camera.torch.level(0..1) sets the power (Aura only, see below).
+     */
+    torch: null,
     /** JPEG data URL of the current frame. options: { maxSize: 240, quality: 0.7, type: 'image/jpeg' }. */
     snapshot: async function (options) {
       var o = Object.assign({ maxSize: 240, quality: 0.7, type: 'image/jpeg' }, options);
@@ -1131,6 +1129,49 @@
     },
     /** True when Aura can show the native contact card (after AuraKit.ready()). */
     get supported() { return !!(env && env.available && env.caps && env.caps.contacts); },
+  };
+
+  var webTorchTrack = function () { return camera.stream && camera.facing === 'environment' ? camera.track() : null; };
+  var nativeTorch = function () { return ready().then(function (e) { return !!(e.available && e.caps && e.caps.torch); }); };
+  var clampLevel = function (v) { v = Number(v); return isFinite(v) ? Math.min(1, Math.max(0, v)) : 1; };
+
+  camera.torch = async function (on) {
+    if (on === undefined) on = true;
+    var native = await nativeTorch();
+    var track = webTorchTrack();
+    if (native && (!track || !on)) {
+      // Turning off: also clear the camera's torch if the page lit it that way.
+      if (!on && track) await track.applyConstraints({ advanced: [{ torch: false }] }).catch(function () {});
+      var s = await call('torch.set', on ? 1 : 0);
+      return !!s.on;
+    }
+    if (!track) {
+      if (!on) return false;
+      await camera.open({ facing: 'environment' });
+      track = camera.track();
+    }
+    await track.applyConstraints({ advanced: [{ torch: !!on }] });
+    var st = track.getSettings ? track.getSettings() : {};
+    return st.torch === undefined ? !!on : !!st.torch;
+  };
+
+  /**
+   * Torch power, from 0 (off) to 1 (strongest available). Resolves to the level applied (0 when off).
+   * Without an argument, resolves to the current level.
+   * In Aura it is set natively; iOS may cap it when the iPhone is hot. Elsewhere the web only knows on/off:
+   * any level above 0 turns the torch fully on.
+   */
+  camera.torch.level = async function (value) {
+    if (await nativeTorch()) {
+      var s = value === undefined ? await call('torch.get') : await call('torch.set', clampLevel(value));
+      return s.on ? Number(s.level) || 0 : 0;
+    }
+    if (value === undefined) {
+      var track = webTorchTrack();
+      var st = track && track.getSettings ? track.getSettings() : {};
+      return st.torch ? 1 : 0;
+    }
+    return (await camera.torch(clampLevel(value) > 0)) ? 1 : 0;
   };
 
   // ------------------------------------------------------------------ Bluetooth LE
