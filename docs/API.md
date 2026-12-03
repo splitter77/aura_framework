@@ -462,6 +462,23 @@ In Aura, `torch()` and `torch.level()` drive the torch natively when the page ha
 
 These use the standard web APIs; Aura adds the iOS permissions they need. Microphone and location work with the standard APIs too (`getUserMedia({ audio: true })`, `navigator.geolocation`).
 
+### Share sheet: `AuraKit.share()`
+
+```js
+const r = await AuraKit.share({ image: canvas, text: 'My drawing' });
+if (r.savedToPhotos) AuraUI.toast('Saved to Photos');
+```
+
+| Option | Meaning |
+| --- | --- |
+| `image`, `images`, `files` | One or several: data URL, URL, `Blob` / `File`, `<canvas>`, `<img>`, or `{ data, type, name }`. |
+| `text`, `url` | Text and link added to what is shared. |
+| `title` | Title (Web Share API only). |
+
+Resolves to `{ completed, activity, savedToPhotos, native }`. `activity` is the iOS activity chosen (`'com.apple.UIKit.activity.SaveToCameraRoll'` for Save Image, `'com.apple.UIKit.activity.AirDrop'`…) or `null`; `completed` is `false` if the sheet was closed.
+
+In Aura images are handed to iOS as images, so the sheet offers **Save Image** (saved to Photos; iOS asks once for permission to add photos). In the **App Clip**, Apple does not give App Clips the Photos framework: Save Image may be missing or fail, while AirDrop, Messages and the rest work. Test it on your device, and check `savedToPhotos`. Outside Aura, `share()` uses the Web Share API (`activity` is then always `null`).
+
 ## 11. Flic buttons: `AuraKit.flic`
 
 Flic 2 buttons in Aura Browser and in the App Clip, through the official Flic library built into the app. The page chooses the mode, the gestures and what each button does.
@@ -963,7 +980,7 @@ AuraKit is built on the bridge that Aura Browser and the App Clip inject into tr
 
 | Function | Returns |
 | --- | --- |
-| `Aura.capabilities()` | `{ version, appClip, haptics, customHaptics, bluetooth, peer, proximity, deviceInfo, statusBar, orientationLock, systemGestures, volumeButtons, glass, liquidGlass, contacts, keyboard, flic, torch }` (a key is missing on older Aura versions) |
+| `Aura.capabilities()` | `{ version, appClip, haptics, customHaptics, bluetooth, peer, proximity, deviceInfo, statusBar, orientationLock, systemGestures, volumeButtons, glass, liquidGlass, contacts, keyboard, flic, torch, share }` (a key is missing on older Aura versions) |
 | `Aura.deviceInfo()` | `{ userId, vendorId, model, systemName, systemVersion, appClip, modelIdentifier, modelName, idiom, screen, appearance, locale }` (see [section 13](#13-device-info-aurakitdevice); older Aura versions return only the first six) |
 | `Aura.haptic(type, options)` / `Aura.haptic({ type: 'pattern', events })` | `impact` (`style`, `intensity`), `notification` (`style`), `selection`, or a pattern. |
 | `Aura.prepareHaptics()` | — |
@@ -973,6 +990,7 @@ AuraKit is built on the bridge that Aura Browser and the App Clip inject into tr
 | `Aura.peer.send(data, { to })` | Strings → `text`, `ArrayBuffer` / typed arrays → `binary`, anything else → `json`. 64 KB max. |
 | `Aura.peer.peers()` / `Aura.peer.leave()` | `[{ id, name }]` / — |
 | `Aura.proximity.start()` / `stop()` | `{ supported, near }` / — |
+| `Aura.share({ text, url, files: [{ data, type, name }] })` | `{ completed, activity, savedToPhotos, images }` (`data` in base64) |
 | `Aura.torch.set(level)` / `on(level = 1)` / `off()` / `get()` | `{ supported, on, level, available }` (level 0 to 1, 0 = off) |
 | `Aura.statusBar.set({ hidden, transparent })` / `show({ transparent })` / `hide()` / `get()` | `{ hidden, transparent, fullScreen }` |
 | `Aura.orientation.lock(name)` / `unlock()` / `get()` | `{ orientation, locked }` |

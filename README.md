@@ -18,7 +18,8 @@ It is one script with no dependencies and no build step. It wraps the native `wi
 | `AuraKit.volumeButtons` | The volume buttons as triggers, without changing the volume or showing the iOS indicator. |
 | `AuraKit.keyboard` | Native buttons above the keyboard, text formatting bar, input bar glued to the keyboard. |
 | `AuraKit.experimental.glass` | **Experimental.** Native Liquid Glass buttons (iOS 26) over HTML elements: `<button data-aura-glass>`. |
-| `AuraKit.camera` | Camera, torch, JPEG snapshots. |
+| `AuraKit.camera` | Camera, torch with power level, JPEG snapshots. |
+| `AuraKit.share()` | iOS share sheet: text, link, images (Save Image to Photos), files. |
 | `AuraKit.contact` | Contact card (virtual business card) ready to save: native sheet in Aura, `.vcf` file elsewhere. Links to other apps (`whatsapp://`, `shortcuts://`…) open them with no code. |
 | `AuraKit.device()` | Device identifiers. |
 | `AuraKit.registerDevice()` | Records each phone that opened the App Clip in a `devices_appcliped/` folder on your server (with `server/aurakit-devices.php`). `AuraKit.checkDevice()` sends a phone whose file says `"off"` to another page; `server/aurakit-admin.php` lists the phones and turns them off or on. |

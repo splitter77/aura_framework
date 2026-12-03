@@ -34,6 +34,7 @@
       <button class="ak-btn" id="cam" data-en="Open">Ouvrir</button>
       <button class="ak-btn" id="torch" data-en="🔦 Torch">🔦 Flash</button>
       <button class="ak-btn" id="snap" data-en="📸 Send">📸 Envoyer</button>
+      <button class="ak-btn" id="share" data-en="📤 Share">📤 Partager</button>
     </div>
     <label class="ak-muted" for="torchLevel" data-en="Torch power">Puissance du flash</label>
     <input type="range" id="torchLevel" min="0" max="100" value="0" style="width:100%">
@@ -84,6 +85,31 @@
         const src = await AuraKit.camera.snapshot({ maxSize: 320 });
         $('photo').src = src; $('photo').hidden = false;
         if (await link.send('photo', src)) AuraUI.toast(t('Photo envoyée', 'Photo sent'));
+      } catch (e) { AuraUI.toast(e.message); }
+    };
+    // Share sheet: a full-size photo from the camera, or a test image if the camera is not available.
+    function testImage() {
+      const c = document.createElement('canvas');
+      c.width = 1080; c.height = 1080;
+      const g = c.getContext('2d');
+      const grad = g.createLinearGradient(0, 0, 1080, 1080);
+      grad.addColorStop(0, '#5e5ce6'); grad.addColorStop(1, '#ff375f');
+      g.fillStyle = grad; g.fillRect(0, 0, 1080, 1080);
+      g.fillStyle = '#fff'; g.font = 'bold 120px -apple-system, sans-serif'; g.textAlign = 'center';
+      g.fillText('AuraKit', 540, 520);
+      g.font = '48px -apple-system, sans-serif';
+      g.fillText(new Date().toLocaleString(), 540, 620);
+      return c;
+    }
+    $('share').onclick = async () => {
+      try {
+        let image;
+        try { image = await AuraKit.camera.snapshot({ maxSize: 2048, quality: 0.9 }); }
+        catch (e) { image = testImage(); }
+        const r = await AuraKit.share({ image, text: t('Photo prise avec AuraKit', 'Photo taken with AuraKit') });
+        if (r.savedToPhotos) AuraUI.toast(t('Enregistrée dans Photos', 'Saved to Photos'));
+        else if (r.completed) AuraUI.toast(t('Partagé', 'Shared') + (r.activity ? ' · ' + r.activity.split('.').pop() : ''));
+        else if (r.error) AuraUI.toast(r.error);
       } catch (e) { AuraUI.toast(e.message); }
     };
     link.onMessage('photo', (src) => { $('photo').src = src; $('photo').hidden = false; AuraKit.haptics.success(); });

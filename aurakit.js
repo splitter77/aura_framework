@@ -15,6 +15,7 @@
  *   AuraKit.keyboard      bar above the keyboard, text formatting, input bar glued to the keyboard
  *   AuraKit.experimental.glass   EXPERIMENTAL native Liquid Glass buttons over HTML elements
  *   AuraKit.camera        camera, torch, snapshots
+ *   AuraKit.share         iOS share sheet: text, link, images (Save Image → Photos), files
  *   AuraKit.contact       contact card (virtual business card), ready to save
  *   AuraKit.device()      device identifiers
  *   AuraKit.registerDevice()  records the phone that opened the App Clip in devices_appcliped/ on the server
@@ -73,7 +74,7 @@
     'bluetooth.state', 'bluetooth.requestDevice', 'bluetooth.scan', 'bluetooth.stopScan', 'bluetooth.connect',
     'bluetooth.disconnect', 'bluetooth.read', 'bluetooth.write', 'bluetooth.startNotifications', 'bluetooth.stopNotifications',
     'flic.start', 'flic.state', 'flic.pair', 'flic.cancelPairing', 'flic.arm', 'flic.mode', 'flic.connect', 'flic.disconnect', 'flic.forget',
-    'torch.set', 'torch.get'];
+    'torch.set', 'torch.get', 'share'];
 
   function callNative(path, args) {
     var A = native();
@@ -1174,6 +1175,79 @@
     return (await camera.torch(clampLevel(value) > 0)) ? 1 : 0;
   };
 
+  // ------------------------------------------------------------------ Share
+  var EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'image/heic': 'heic',
+    'application/pdf': 'pdf', 'text/plain': 'txt', 'image/svg+xml': 'svg', 'video/mp4': 'mp4' };
+  var fileName = function (type, i, name) { return name || ('image-' + (i + 1) + '.' + (EXT[type] || 'bin')); };
+
+  // Anything image-like or file-like → Blob: data URL, URL, Blob / File, <canvas>, <img>, { data, type, name }.
+  async function toBlob(item) {
+    if (item instanceof Blob) return item;
+    if (typeof HTMLCanvasElement !== 'undefined' && item instanceof HTMLCanvasElement) {
+      return new Promise(function (resolve, reject) {
+        item.toBlob(function (b) { if (b) resolve(b); else reject(new Error('The canvas could not be exported.')); }, 'image/png');
+      });
+    }
+    if (typeof HTMLImageElement !== 'undefined' && item instanceof HTMLImageElement) item = item.currentSrc || item.src;
+    if (item && typeof item === 'object' && 'data' in item) {
+      var b = await toBlob(item.data);
+      return item.type && b.type !== item.type ? new Blob([b], { type: item.type }) : b;
+    }
+    if (typeof item === 'string') {
+      var res = await fetch(item);           // data: URLs too
+      if (!res.ok) throw new Error('Could not load ' + item.slice(0, 80) + ' (' + res.status + ').');
+      return res.blob();
+    }
+    throw new TypeError('AuraKit.share: unsupported file (use a data URL, URL, Blob, canvas or img).');
+  }
+  function blobBase64(blob) {
+    return new Promise(function (resolve, reject) {
+      var r = new FileReader();
+      r.onload = function () { resolve(String(r.result).replace(/^data:[^,]*,/, '')); };
+      r.onerror = function () { reject(r.error || new Error('The file could not be read.')); };
+      r.readAsDataURL(blob);
+    });
+  }
+
+  /**
+   * Opens the iOS share sheet. options: { text, url, title, image, images, files }
+   * (image / images / files: data URL, URL, Blob / File, <canvas>, <img> or { data, type, name }).
+   * Resolves to { completed, activity, savedToPhotos, native }: activity is the iOS activity chosen
+   * ('com.apple.UIKit.activity.SaveToCameraRoll' for Save Image), or null.
+   * In Aura images are passed as images, so the sheet offers Save Image (Photos). In the App Clip, Apple may not
+   * offer it. Outside Aura, uses the Web Share API (activity is then always null).
+   */
+  async function share(options) {
+    var o = options || {};
+    var items = [].concat(o.image || [], o.images || [], o.files || []);
+    var names = items.map(function (it) { return it && it.name ? String(it.name) : null; });
+    var blobs = await Promise.all(items.map(toBlob));
+    var e = await ready();
+    if (e.available && e.caps && e.caps.share) {
+      var files = await Promise.all(blobs.map(async function (b, i) {
+        return { data: await blobBase64(b), type: b.type || '', name: fileName(b.type, i, names[i]) };
+      }));
+      var r = await call('share', { text: o.text == null ? null : String(o.text), url: o.url == null ? null : String(o.url), files: files });
+      return Object.assign({ completed: false, activity: null, savedToPhotos: false }, r, { native: true });
+    }
+    if (!navigator.share) throw new Error('Sharing is not available on this page.');
+    var data = {};
+    if (o.title) data.title = String(o.title);
+    if (o.text) data.text = String(o.text);
+    if (o.url) data.url = String(o.url);
+    if (blobs.length) {
+      data.files = blobs.map(function (b, i) { return new File([b], fileName(b.type, i, names[i]), { type: b.type }); });
+      if (navigator.canShare && !navigator.canShare({ files: data.files })) throw new Error('This browser cannot share these files.');
+    }
+    try {
+      await navigator.share(data);
+      return { completed: true, activity: null, savedToPhotos: false, native: false };
+    } catch (err) {
+      if (err && err.name === 'AbortError') return { completed: false, activity: null, savedToPhotos: false, native: false };
+      throw err;
+    }
+  }
+
   // ------------------------------------------------------------------ Bluetooth LE
   // '0000180d-0000-1000-8000-00805f9b34fb', '180d' and '180D' all become '180D'.
   function shortUUID(u) {
@@ -1898,6 +1972,7 @@
     /** Features that may change or not work everywhere yet. */
     experimental: { glass: glass },
     camera: camera,
+    share: share,
     contact: contact,
     ble: ble,
     flic: flic,

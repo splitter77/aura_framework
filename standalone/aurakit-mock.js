@@ -798,7 +798,7 @@
     version: 1,
     capabilities: function () {
       return ok({ version: 1, appClip: appClip, haptics: true, customHaptics: true, bluetooth: true, peer: true, proximity: true, deviceInfo: true,
-        statusBar: true, orientationLock: true, systemGestures: true, volumeButtons: true, glass: true, liquidGlass: false, contacts: true, keyboard: true, flic: true, torch: true });
+        statusBar: true, orientationLock: true, systemGestures: true, volumeButtons: true, glass: true, liquidGlass: false, contacts: true, keyboard: true, flic: true, torch: true, share: true });
     },
     deviceInfo: function () {
       var dark = !!(window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches);
@@ -910,6 +910,14 @@
         flicState.buttons = flicState.buttons.filter(function (b) { return b.id !== id; });
         return flicChanged();
       },
+    },
+    share: function (o) {
+      o = o || {};
+      var files = o.files || [];
+      log('share', { text: o.text, url: o.url, files: files.map(function (f) { return f.name + ' (' + f.type + ', ' + Math.round(f.data.length * 0.75 / 1024) + ' KB)'; }) });
+      var hasImage = files.some(function (f) { return /^image\//.test(f.type); });
+      var save = hasImage && confirm('[Aura mock] Share sheet\n\nOK = Save Image (Photos)\nCancel = close the sheet');
+      return ok({ completed: hasImage ? save : true, activity: save ? 'com.apple.UIKit.activity.SaveToCameraRoll' : null, savedToPhotos: save, images: files.filter(function (f) { return /^image\//.test(f.type); }).length });
     },
     torch: (function () {
       var level = 0;
