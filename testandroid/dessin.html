@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <title>Dessin partagé</title>
+  <link rel="stylesheet" href="aurakit-ui.css">
+  <script src="aurakit-mock.js"></script>          <!-- simulator, only with ?mock=… -->
+  <script src="aurakit.js"></script>
+  <script src="aura-android-link.js"></script>
+  <script src="dessin.js"></script>
+  <style>
+    body.ak { padding-bottom: 12px; }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    header h1 { margin: 0; font-size: 22px; }
+    .state { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: var(--ak-muted); min-width: 0; }
+    .state .ak-dot.on { background: var(--ak-green, #30d158); }
+    #board { display: block; width: min(100%, 560px, 66vh * 3 / 4); margin: 10px auto; aspect-ratio: 3 / 4; background: #fff; border-radius: 14px; touch-action: none; }
+    .tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: center; }
+    .swatch { width: 34px; height: 34px; border-radius: 50%; border: 3px solid transparent; padding: 0; }
+    .swatch[aria-pressed="true"] { border-color: var(--ak-text, #fff); }
+    .tools .ak-btn { padding: 8px 12px; }
+    #connectBox { display: none; }
+    #warning { display: none; background: #3a1d1d; color: #ff9f99; }
+  </style>
+</head>
+<body class="ak">
+  <a class="ak-back" id="back" href="index.html">‹ Messages</a>
+  <header>
+    <h1 id="title">✏️ Dessin</h1>
+    <span class="state"><span class="ak-dot" id="dot"></span><span id="status">…</span></span>
+  </header>
+  <div class="ak-card" id="warning"></div>
+  <div class="ak-row" id="connectBox" style="margin-top:8px">
+    <button class="ak-btn primary" id="connect" style="flex:1">Connecter à l'iPhone</button>
+    <button class="ak-btn" id="disconnect" style="flex:1" disabled>Déconnecter</button>
+  </div>
+
+  <canvas id="board"></canvas>
+
+  <div class="tools">
+    <span id="swatches" class="tools"></span>
+    <button class="ak-btn" id="size">Trait fin</button>
+    <button class="ak-btn" id="undo">↶ Annuler</button>
+    <button class="ak-btn" id="clear">🗑 Effacer tout</button>
+  </div>
+  <details class="ak-card" id="journalBox" style="display:none;margin-top:12px">
+    <summary>Journal Bluetooth</summary>
+    <pre class="ak-log" id="journal" style="max-height:200px"></pre>
+  </details>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const params = new URLSearchParams(location.search);
+    const room = (params.get('room') || 'testandroid').toLowerCase();
+    const mockMode = params.get('mock');
+
+    // ---------------------------------------------------------------- Which side are we on?
+    // In Aura (or ?mock=host): the iPhone hosts with AuraKit. Elsewhere (or ?mock=join): the Android phone joins with Web Bluetooth.
+    const isAura = mockMode ? mockMode === 'host' : !!window.Aura;
+    let link;
+    if (isAura) {
+      link = AuraKit.link({ room, role: 'host', name: 'iPhone', rememberRoom: false });
+      $('title').textContent = '✏️ iPhone';
+      AuraKit.ready().then((env) => {
+        if (env.appClip) warn("Ouvert dans l'App Clip : ouvrez cette page dans Aura Browser, qui reçoit l'Android.");
+      });
+    } else {
+      link = new AuraAndroidLink({ room, name: 'Android', mock: mockMode === 'join' });
+      $('title').textContent = '✏️ Android';
+      $('connectBox').style.display = 'flex';
+      if (!mockMode && !AuraAndroidLink.isSupported()) {
+        warn(window.isSecureContext ? 'Web Bluetooth est indisponible : ouvrez cette page dans Chrome sur Android, ou dans Aura sur iPhone.'
+          : 'Cette page doit être servie en HTTPS pour accéder au Bluetooth.');
+      }
+    }
+    // Back to the messages page of this side, same room and same simulator mode.
+    $('back').href = (isAura ? 'aura.html' : 'android.html') + location.search;
+    function warn(s) { $('warning').textContent = s; $('warning').style.display = s ? 'block' : 'none'; }
+
+    const STATUS = { idle: 'déconnecté', searching: 'cherche l’iPhone…', starting: 'démarrage…', waiting: "attend l'Android…", searching: 'recherche…', choosing: 'choix…',
+      connecting: 'connexion…', connected: 'connecté', reconnecting: 'reconnexion…', disconnected: 'déconnecté', error: 'erreur', stopped: 'arrêté', unavailable: 'Aura indisponible' };
+    const refresh = () => {
+      $('status').textContent = STATUS[link.status] || link.status;
+      $('dot').classList.toggle('on', !!link.connected);
+      if (!isAura) {
+        // « Connecter » stays usable while the page searches by itself: it opens Chrome's list at once.
+        $('connect').disabled = ['choosing', 'connecting', 'connected'].includes(link.status);
+        $('disconnect').disabled = !['searching', 'choosing', 'connecting', 'connected', 'reconnecting'].includes(link.status);
+      }
+    };
+    link.on('status', refresh);
+    refresh();
+    $('connect').onclick = async () => {
+      warn('');
+      try { await link.connect(); } catch (e) { warn(e.message); refresh(); }
+    };
+    // Automatic connection (Android): on load, reconnect without a tap to the iPhone chosen last time.
+    // The very first time, Chrome needs « Connecter » and a choice in its list. Drawing works meanwhile.
+    if (!isAura) {
+      $('journalBox').style.display = 'block';
+      const journal = (s) => { $('journal').textContent = new Date().toLocaleTimeString() + '  ' + s + '\n' + $('journal').textContent; };
+      link.on('log', journal);
+      link.on('status', (s, err) => { if (s === 'error' && err) journal('⚠️ ' + err); });
+      link.autoConnect().then((ok) => {
+        if (!ok && !link.connected && link.status !== 'choosing') warn('Touchez « Connecter à l’iPhone » et choisissez « iPhone » (la première fois seulement).');
+      });
+    }
+    $('disconnect').onclick = () => link.disconnect();
+
+    // ---------------------------------------------------------------- The drawing (dessin.js)
+    const drawing = new SharedDrawing({ canvas: $('board'), host: isAura, swatches: $('swatches'),
+      sizeButton: $('size'), undoButton: $('undo'), clearButton: $('clear') });
+    drawing.attach(link);
+    link.on('connect', () => { refresh(); warn(''); });
+    link.on('disconnect', refresh);
+  </script>
+</body>
+</html>

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Test Android ↔ Aura</title>
+  <link rel="stylesheet" href="aurakit-ui.css">
+</head>
+<body class="ak">
+  <h1>Android ↔ iPhone</h1>
+  <p class="ak-muted">Un téléphone Android et une page ouverte dans Aura sur iPhone se parlent en Bluetooth LE, sans réseau ni serveur.</p>
+  <div class="ak-card" id="here" style="display:none"></div>
+  <div class="ak-card">
+    <ul class="ak-list">
+      <li><a href="aura.html">📱 Sur l'iPhone, dans Aura Browser : aura.html</a></li>
+      <li><a href="android.html">🤖 Sur l'Android, dans Chrome : android.html</a></li>
+      <li><a href="dessin.html">✏️ Dessin partagé (la même page sur les deux) : dessin.html</a></li>
+    </ul>
+  </div>
+  <div class="ak-card">
+    <ol style="margin:0;padding-left:20px;line-height:1.6">
+      <li>iPhone : ouvrez <b>aura.html</b> dans <b>Aura Browser</b> (domaine en favori). Il attend l'Android.</li>
+      <li>Android : ouvrez <b>android.html</b> dans <b>Chrome</b>, Bluetooth et localisation activés.</li>
+      <li>Touchez <b>Connecter</b> et choisissez <b>iPhone</b> dans la liste de Chrome.</li>
+      <li>Messages, vibration et compteur passent d'un téléphone à l'autre.</li>
+      <li>Le bouton <b>✏️ Dessin</b> passe au dessin partagé sans couper la liaison.</li>
+    </ol>
+  </div>
+  <script>
+    // Sends each phone to its page.
+    const here = document.getElementById('here');
+    const go = (page, text) => { here.innerHTML = text + ' <a href="' + page + location.search + '">Ouvrir ' + page + ' ›</a>'; here.style.display = 'block'; };
+    if (window.Aura) go('aura.html', 'Vous êtes dans Aura :');
+    else if (navigator.bluetooth) go('android.html', 'Ce navigateur a le Web Bluetooth :');
+  </script>
+</body>
+</html>
