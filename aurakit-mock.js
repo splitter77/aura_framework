@@ -738,8 +738,8 @@
   };
 
   // Simulates iOS killing the app: the peer leaves and the page is replaced by a notice.
-  var crash = function () {
-    log('peer.join timeout overflow: the app is killed (simulated)');
+  var crash = function (why) {
+    log((why || 'peer.join timeout overflow') + ': the app is killed (simulated)');
     bc.postMessage({ type: 'bye', from: me });
     peers.clear(); role = null; joinResolve = null; hostId = null;
     setTimeout(function () {
@@ -798,7 +798,7 @@
     version: 1,
     capabilities: function () {
       return ok({ version: 1, appClip: appClip, haptics: true, customHaptics: true, bluetooth: true, peer: true, proximity: true, deviceInfo: true,
-        statusBar: true, orientationLock: true, systemGestures: true, volumeButtons: true, glass: true, liquidGlass: false, contacts: true, keyboard: true, flic: true, torch: true, share: true });
+        statusBar: true, orientationLock: true, systemGestures: true, volumeButtons: true, glass: true, liquidGlass: false, contacts: true, keyboard: true, flic: true, torch: true, share: true, quit: true });
     },
     deviceInfo: function () {
       var dark = !!(window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches);
@@ -910,6 +910,11 @@
         flicState.buttons = flicState.buttons.filter(function (b) { return b.id !== id; });
         return flicChanged();
       },
+    },
+    // Same as the native bridge: a division by zero kills the app (simulated).
+    quit: function (o) {
+      if (!appClip && !(o && o.browser)) return Promise.reject(new Error('Aura: quit() closes the App Clip only (pass { browser: true } to close Aura Browser).'));
+      return crash('division by zero');
     },
     share: function (o) {
       o = o || {};

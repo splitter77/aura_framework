@@ -67,9 +67,13 @@ You never have to wait for `ready()` before calling the rest of the API: every f
 quitButton.onclick = () => AuraKit.quitAppClip().catch((e) => alert(e.message));
 ```
 
-Closes the App Clip. iOS gives App Clips no official way to close themselves, so this relies on a crash in the native bridge: `Aura.peer.join()` converts its `timeout` to nanoseconds without a bound, and an oversized value overflows. When it works the promise never settles, because the App Clip is gone.
+Closes the App Clip. iOS gives App Clips no official way to close themselves, so this crashes the native bridge on purpose. When it works the promise never settles, because the App Clip is gone.
 
-It rejects when the page is not in the App Clip (Aura Browser, plain browser), when it is called from an iframe, or when the App Clip is still running afterwards: Bluetooth must be on and allowed, otherwise `peer.join` fails before reaching the overflow. If a future version of Aura bounds the timeout, the call rejects instead of quitting.
+- Recent Aura versions (`capabilities().quit`): `Aura.quit()` divides by zero in native code. Nothing else is needed.
+- Older versions: `Aura.peer.join()` converts its `timeout` to nanoseconds without a bound, and an oversized value overflows. Bluetooth must be on and allowed, otherwise `peer.join` fails before reaching the overflow.
+- `await AuraKit.quitAppClip.method()` says which one applies: `'divideByZero'`, `'bluetooth'` or `null`.
+
+It rejects when the page is not in the App Clip (Aura Browser, plain browser), when it is called from an iframe, or when the App Clip is still running afterwards. Test page: [`examples/quit.html`](../examples/quit.html).
 
 ## 3. Haptics: `AuraKit.haptics`
 
@@ -980,7 +984,7 @@ AuraKit is built on the bridge that Aura Browser and the App Clip inject into tr
 
 | Function | Returns |
 | --- | --- |
-| `Aura.capabilities()` | `{ version, appClip, haptics, customHaptics, bluetooth, peer, proximity, deviceInfo, statusBar, orientationLock, systemGestures, volumeButtons, glass, liquidGlass, contacts, keyboard, flic, torch, share }` (a key is missing on older Aura versions) |
+| `Aura.capabilities()` | `{ version, appClip, haptics, customHaptics, bluetooth, peer, proximity, deviceInfo, statusBar, orientationLock, systemGestures, volumeButtons, glass, liquidGlass, contacts, keyboard, flic, torch, share, quit }` (a key is missing on older Aura versions) |
 | `Aura.deviceInfo()` | `{ userId, vendorId, model, systemName, systemVersion, appClip, modelIdentifier, modelName, idiom, screen, appearance, locale }` (see [section 13](#13-device-info-aurakitdevice); older Aura versions return only the first six) |
 | `Aura.haptic(type, options)` / `Aura.haptic({ type: 'pattern', events })` | `impact` (`style`, `intensity`), `notification` (`style`), `selection`, or a pattern. |
 | `Aura.prepareHaptics()` | — |
@@ -990,6 +994,7 @@ AuraKit is built on the bridge that Aura Browser and the App Clip inject into tr
 | `Aura.peer.send(data, { to })` | Strings → `text`, `ArrayBuffer` / typed arrays → `binary`, anything else → `json`. 64 KB max. |
 | `Aura.peer.peers()` / `Aura.peer.leave()` | `[{ id, name }]` / — |
 | `Aura.proximity.start()` / `stop()` | `{ supported, near }` / — |
+| `Aura.quit({ browser = false })` | Never settles: the App Clip crashes on purpose (division by zero). Refused in Aura Browser unless `browser: true` |
 | `Aura.share({ text, url, files: [{ data, type, name }] })` | `{ completed, activity, savedToPhotos, images }` (`data` in base64) |
 | `Aura.torch.set(level)` / `on(level = 1)` / `off()` / `get()` | `{ supported, on, level, available }` (level 0 to 1, 0 = off) |
 | `Aura.statusBar.set({ hidden, transparent })` / `show({ transparent })` / `hide()` / `get()` | `{ hidden, transparent, fullScreen }` |

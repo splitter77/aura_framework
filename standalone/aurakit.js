@@ -1779,9 +1779,21 @@
     if (!env.available) throw new Error('Aura is not available on this page.');
     if (!env.appClip) throw new Error('quitAppClip() only works in the AuraClip App Clip.');
     if (mode !== 'native') throw new Error('quitAppClip() must be called from the main page, not from an iframe.');
+    if (env.caps && env.caps.quit) {
+      // Recent Aura: the native bridge divides by zero on purpose.
+      try { await callNative('quit', [{}]); } catch (e) { throw new Error('The App Clip did not quit: ' + (e && e.message || e)); }
+      throw new Error('The App Clip did not quit.');
+    }
     try { await callNative('peer.join', [{ room: '~quit-' + uid(), timeout: QUIT_TIMEOUT }]); } catch (e) { /* see below */ }
     throw new Error('The App Clip did not quit (check that Bluetooth is on and allowed).');
   }
+  /** How quitAppClip() closes the App Clip here: 'divideByZero', 'bluetooth' or null (not possible here). */
+  quitAppClip.method = function () {
+    return ready().then(function (e) {
+      if (!e.available || !e.appClip || mode !== 'native') return null;
+      return e.caps && e.caps.quit ? 'divideByZero' : 'bluetooth';
+    });
+  };
 
   // ------------------------------------------------------------------ Flic buttons
   // Flic 2 buttons through the official library built into Aura and the App Clip.

@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title data-en="Quit the App Clip">Quitter l'App Clip</title>
+  <link rel="stylesheet" href="aurakit-ui.css">
+  <script src="aurakit-i18n.js" data-default="fr" data-languages="fr,en"></script>
+  <script src="aurakit-mock.js"></script>
+  <script src="aurakit.js"></script>
+  <script src="aurakit-ui.js"></script>
+  <style>
+    #quit { width: 100%; font-size: 20px; padding: 20px; background: #ff3b30; color: #fff; }
+    #log { white-space: pre-wrap; word-break: break-word; font: 12px ui-monospace, Menlo, monospace; margin: 0; }
+  </style>
+</head>
+<body class="ak">
+  <a class="ak-back" href="./" data-en="‹ Examples">‹ Exemples</a>
+  <h1 data-en="Quit the App Clip">Quitter l'App Clip</h1>
+  <div class="ak-card"><span class="ak-muted" data-en="Running in:">Ouvert dans :</span> <b data-aura-env>…</b></div>
+  <p class="ak-muted" data-en="iOS gives App Clips no way to close themselves. Aura divides by zero in native code on purpose: Swift stops the App Clip at once and iOS records a crash.">iOS ne donne aux App Clips aucun moyen de se fermer. Aura divise volontairement par zéro dans le code natif : Swift arrête l'App Clip aussitôt et iOS enregistre un plantage.</p>
+
+  <div class="ak-card">
+    <div class="ak-kv"><span data-en="Method">Méthode</span><b id="method">…</b></div>
+  </div>
+
+  <button class="ak-btn" id="quit" data-en="➗ Quit (division by zero)">➗ Quitter (division par zéro)</button>
+  <p class="ak-muted" id="hint"></p>
+
+  <div class="ak-card" id="browserCard" hidden>
+    <p class="ak-muted" data-en="In Aura Browser, quitAppClip() refuses. The raw bridge call can close Aura Browser too:">Dans Aura Browser, quitAppClip() refuse. L'appel brut du pont peut aussi fermer Aura Browser :</p>
+    <button class="ak-btn" id="quitBrowser" style="width:100%" data-en="Close Aura Browser">Fermer Aura Browser</button>
+  </div>
+
+  <h2 data-en="Log">Journal</h2>
+  <div class="ak-card"><pre id="log" class="ak-muted"></pre></div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const log = (msg) => { $('log').textContent += msg + '\n'; };
+
+    AuraKit.ready().then(async (env) => {
+      const method = await AuraKit.quitAppClip.method();
+      $('method').textContent = method === 'divideByZero' ? t('Division par zéro', 'Division by zero')
+        : method === 'bluetooth' ? t('Débordement Bluetooth (ancienne version d\'Aura)', 'Bluetooth overflow (older Aura)')
+        : t('Indisponible ici', 'Not available here');
+      if (method === 'bluetooth') $('hint').textContent = t('Cette version d\'Aura ne connaît pas la division par zéro : le Bluetooth doit être allumé et autorisé.', 'This Aura version has no division by zero: Bluetooth must be on and allowed.');
+      if (!env.appClip) $('hint').textContent = t('Ouvrez cette page dans l\'App Clip pour la fermer.', 'Open this page in the App Clip to close it.');
+      $('browserCard').hidden = !(env.available && env.browser && env.caps && env.caps.quit);
+      log('available: ' + env.available + ' · appClip: ' + env.appClip + ' · mock: ' + env.mock + ' · caps.quit: ' + !!(env.caps && env.caps.quit));
+    });
+
+    $('quit').onclick = async () => {
+      AuraKit.haptics.heavy && AuraKit.haptics.heavy();
+      log('quitAppClip()…');
+      try {
+        await AuraKit.quitAppClip();          // never settles when it works: the App Clip is gone
+      } catch (e) {
+        log('⚠️ ' + e.message);
+        AuraUI.toast(e.message);
+      }
+    };
+
+    $('quitBrowser').onclick = async () => {
+      log("AuraKit.call('quit', { browser: true })…");
+      try { await AuraKit.call('quit', { browser: true }); }
+      catch (e) { log('⚠️ ' + e.message); AuraUI.toast(e.message); }
+    };
+  </script>
+</body>
+</html>
