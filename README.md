@@ -101,6 +101,7 @@ The link, messages, shared state, rooms and iframes work between the two tabs. H
 | --- | --- |
 | [`examples/haptics.html`](examples/haptics.html) | Every haptic, presets, Morse, played here or on the other iPhone |
 | [`examples/sensors.html`](examples/sensors.html) | Environment, device identifiers, proximity, camera, torch, photo sent to the other iPhone |
+| [`examples/share.html`](examples/share.html) | Share sheet: photo from the camera or the library with a caption, Save Image to Photos, link, file |
 | [`examples/screen.html`](examples/screen.html) | Status bar, rotation lock, volume buttons as triggers |
 | [`examples/keyboard.html`](examples/keyboard.html) | Formatting bar, your own buttons above the keyboard, input bar glued to the keyboard |
 | [`examples/glass.html`](examples/glass.html) | Liquid Glass buttons (experimental): styles, symbols, fixed bar, scrolling |
