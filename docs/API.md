@@ -842,7 +842,7 @@ The tabs share `localStorage`: a room code saved in one tab is used by the other
 
 ## 19. Device drivers: `devices/`
 
-`devices/aura-atom.js` (Electricks **Atom 2**), `devices/aura-peeksmith.js` (Electricks **PeekSmith 3**) `devices/aura-nova.js` (**Nova Pen**, below), `devices/aura-ultrasharpie.js` (**Super Ultra Sharpie**, below), `devices/aura-plb.js` (**PLB**, below), `devices/aura-mysterbox.js` (**MysterBox**, below) and `devices/aura-lumenduo.js` (**Lumen Duo**, below) drive these devices over `window.Aura.bluetooth`. They run in the main frame.
+`devices/aura-atom.js` (Electricks **Atom 2**), `devices/aura-peeksmith.js` (Electricks **PeekSmith 3**) `devices/aura-nova.js` (**Nova Pen**, below), `devices/aura-ultrasharpie.js` (**Super Ultra Sharpie**, below), `devices/aura-plb.js` (**PLB**, below), `devices/aura-mysterbox.js` (**MysterBox**, below), `devices/aura-lumenduo.js` (**Lumen Duo**, below), `devices/aura-pitataremote.js` (**PITATA Remote**, below), `devices/aura-pitataboard.js` (**PITATA board**, below) and `devices/aura-iarvel.js` (**Iarvel Pad**, below) drive these devices over `window.Aura.bluetooth`. They run in the main frame.
 
 ```js
 const atom = await AuraAtom.connect({ timeout: 15, lang: 'en' });
@@ -965,6 +965,82 @@ await duo.vibrate(0.5);
 ```
 
 The protocol was read from the manufacturer's closed iOS framework (no source, no document): commands written without response to `6E40FF02-B5A3-F393-E0A9-E50E24DCCA9E`, text notifications on `6E40FF03-…` for the buttons (`0K0` … `2K1`), the battery and the firmware version. It was not tested with real glasses. Methods, events, the byte-level protocol and the list of what still needs checking on the device: **[LUMENDUO.md](LUMENDUO.md)**.
+
+### PITATA Remote: `devices/aura-pitataremote.js`
+
+`AuraPitataRemote` drives the **PITATA Remote**, a remote with 14 keys (`0` to `9`, `A` to `D`), a coloured light and a vibration motor. Demo: `examples/pitataremote.html`.
+
+```js
+const remote = await AuraPitataRemote.connect({ lang: 'en' });
+remote.on('press', ({ key }) => console.log(key));   // '0' … '9', 'a' … 'd'
+remote.on('key:a', () => remote.vibrate());
+await remote.color('green');                          // red, green, blue, yellow, violet, cyan, white, off
+await remote.vibrate(true);                           // long; vibrate() is short
+```
+
+Ported from `PitataRemoteSDK.swift` (acaat_swift): the remote is found by its name (`PITATA Remote`), sends ASCII text on `FFF1`, `FFF2` and `FFF3` (`short_5` for a press of key 5) and takes ASCII commands ending with `\r\n` on `FFF2`: `C_<colour>`, `V_short`, `V_long`.
+
+| Member | Meaning |
+| --- | --- |
+| `connect(options)` | `timeout` (20 s), `name` (exact name instead of the hint `PITATA REMOTE`), `autoReconnect` (`true`), `lang`. |
+| `disconnect()` | Disconnects and stops reconnecting. |
+| `color(name)` / `lightOff()` | Light colour, one of `AuraPitataRemote.COLORS`. |
+| `vibrate(long = false)` | Short or long vibration. |
+| `send(command)` | Raw ASCII command (`\r\n` added). |
+| `connected`, `lastColor`, `name` | Connection, last colour sent, remote name. |
+
+Events: `press` (`{ key, kind, raw }`), `key:<key>` (one key), `data` (`{ text }`, each notification), `discovered`, `status`, `connect`, `disconnect`. The parser is exposed for tests: `AuraPitataRemote.parseKey`.
+
+### PITATA board: `devices/aura-pitataboard.js`
+
+`AuraPitataBoard` drives the **PITATA board** (Memo Smart Board), a Bluetooth writing slate with a pressure-sensitive stylus. Demo: `examples/pitataboard.html`. It gives the strokes; it does not read the handwriting.
+
+```js
+const board = await AuraPitataBoard.connect({ lang: 'en' });
+board.on('point', ({ x, y, pressure }) => console.log(x, y, pressure));
+board.on('stroke', (stroke) => console.log(stroke.length, 'points'));
+board.on('change', () => board.draw(canvas));
+console.log(await board.battery(), '%');
+```
+
+Ported from `PitataBoardSDK.swift` (acaat_swift) and the maker's BLE document: private service `FEE1` (`FEE2` commands, `FEE3` answers, `FEE4` real-time points). After connecting, the driver writes `BLERTMODE` (the board answers `SETOK`). `FEE4` carries 10-byte records, little-endian: byte 1 bit 0 = stylus down, bytes 2-3 x, 4-5 y, 6-7 pressure. As in the app the points are turned a quarter turn left (`x = y`, `y = −x`); `rotate: false` keeps them raw.
+
+| Member | Meaning |
+| --- | --- |
+| `connect(options)` | `timeout` (20 s), `name` (exact name instead of the hints `PITATA`, `BOARD`, `MSBOD`, `6BBB`; names with `REMOTE` are skipped), `autoReconnect` (`true`), `rotate` (`true`), `lang`. |
+| `disconnect()` | Disconnects and stops reconnecting. |
+| `battery()` | Battery level 0 to 100 (standard service `180F`). |
+| `startRealtime()` / `send(command)` | Sends `BLERTMODE` again / a raw ASCII command to `FEE2`. |
+| `clear()` / `undo()` / `bounds()` | Ink: forget everything / remove the last stroke / bounding box. |
+| `draw(canvas, options)` / `toDataURL(options)` / `toSVG(options)` | Ink fitted to a canvas / as a PNG image (black on white) / as SVG. |
+| `connected`, `realtime`, `down`, `strokes`, `name` | Connection, `SETOK` received, stylus down, `[[{ x, y, pressure }]]`, board name. |
+
+Events: `point` and `down` (`{ x, y, pressure }`), `up` (`{ stroke }`), `stroke`, `hover` (stylus close, not touching), `change` (strokes), `message` (`{ text }`, answers on `FEE3`), `discovered`, `status`, `connect`, `disconnect`. Decoding is exposed for tests: `AuraPitataBoard.decodeRecord`, `AuraPitataBoard.decodeNotification`.
+
+### Iarvel Pad: `devices/aura-iarvel.js`
+
+`AuraIarvel` drives the **Iarvel Pad**, a Bluetooth writing pad that can also show a time. Demo: `examples/iarvel.html`. It gives the strokes; it does not read the handwriting.
+
+```js
+const pad = await AuraIarvel.connect({ lang: 'en' });
+pad.on('point', ({ x, y, u, v }) => console.log(u, v));   // u, v from 0 to 1 across the pad
+pad.on('change', () => pad.draw(canvas));
+await pad.time(21, 45);
+```
+
+Ported from `IarvelPadManager` (`IarvelPadSettingsView.swift`, acaat_swift): service `58570001-B5A3-F393-E0A9-E50E24DCCA9E`, advertised, so the scan is filtered on it; `58570002` write without response, `58570003` notify. A drawing notification starts with `58 57`, byte 10 is the number of points, then 5 bytes per point: state (0 = pen up), x and y on two big-endian bytes; a count of 0 ends the stroke. The pad spans about 27293 × 43430 units (`AuraIarvel.WIDTH`, `HEIGHT`). The time command is `58 57 05 24 <counter> <hour> <minute> 00` followed by the first 4 bytes of the SHA-1 of the same bytes with `68 78` in place of `00` (needs `crypto.subtle`, so HTTPS). The app computed x and y as `high × 255 + low`; the driver uses `high × 256 + low`: to be checked on the pad.
+
+| Member | Meaning |
+| --- | --- |
+| `connect(options)` | `timeout` (20 s), `name` (exact name; any pad with the service otherwise), `autoReconnect` (`true`), `lang`. |
+| `disconnect()` | Disconnects and stops reconnecting. |
+| `time(hour, minute)` | Shows a time on the pad. |
+| `write(bytes)` | Raw bytes to `58570002`. |
+| `clear()` / `undo()` / `bounds()` | Ink: forget everything / remove the last stroke / bounding box. |
+| `draw(canvas, options)` / `toDataURL(options)` / `toSVG(options)` | Ink fitted to a canvas / as a PNG image (black on white) / as SVG. |
+| `connected`, `down`, `strokes`, `name` | Connection, pen down, `[[{ x, y, u, v }]]`, pad name. |
+
+Events: `point` and `down` (`{ x, y, u, v }`), `up` (`{ stroke }`), `stroke`, `change` (strokes), `discovered`, `status`, `connect`, `disconnect`. Decoding is exposed for tests: `AuraIarvel.decodeFrame`, `AuraIarvel.timeCommand`.
 
 ## 20. Wire format
 

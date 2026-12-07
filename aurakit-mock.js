@@ -17,7 +17,10 @@
  *   two notebooks offline (&sharpie=locked: protected by the password 1234),
  * "MA_Pouce_M0CK01", a PLB thumb button (devices/aura-plb.js): hold B to press its button,
  * "MysterBox" (devices/aura-mysterbox.js), with its screen and buttons in a panel (&mysterbox=watch for the Watch),
- * and "Lumen-ZY-Duo" (devices/aura-lumenduo.js), with its 160 × 80 display and L / R buttons in a panel. */
+ * "Lumen-ZY-Duo" (devices/aura-lumenduo.js), with its 160 × 80 display and L / R buttons in a panel,
+ * "PITATA Remote-M0CK" (devices/aura-pitataremote.js), with its 14 keys and its light in a panel,
+ * "PITATA-BOARD-MOCK" (devices/aura-pitataboard.js), a slate that writes a random number every few seconds,
+ * and "Iarvel-M0CK" (devices/aura-iarvel.js), a writing pad that writes a random number every few seconds. */
 (function () {
   'use strict';
   if (window.Aura) return;
@@ -493,6 +496,121 @@
     if (ArrayBuffer.isView(v)) return new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
     return Uint8Array.from(v || []);
   };
+
+  // Handwritten digits for the slates below: [[x, y], …] strokes, one per digit, sampled every `step` units.
+  var inkNumber = function (n, ox, oy, w, h, gap, step) {
+    var strokes = [];
+    String(n).split('').forEach(function (ch, i) {
+      var pts = DIGITS[+ch].map(function (p) { return [ox + i * gap + p[0] * w, oy + p[1] * h]; }), s = [];
+      for (var k = 1; k < pts.length; k++) {
+        var a = pts[k - 1], b = pts[k], steps = Math.max(1, Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) / step));
+        for (var j = k === 1 ? 0 : 1; j <= steps; j++) s.push([Math.round(a[0] + (b[0] - a[0]) * j / steps), Math.round(a[1] + (b[1] - a[1]) * j / steps)]);
+      }
+      strokes.push(s);
+    });
+    return strokes;
+  };
+  var mockPanel = function (id, title, color) {
+    var p = document.createElement('div');
+    p.id = id;
+    p.style.cssText = 'position:fixed;right:8px;bottom:8px;z-index:2147483000;width:168px;padding:6px;border:1px solid ' + color + ';border-radius:14px;background:#111;font:10px system-ui;color:#888';
+    p.innerHTML = '<div style="margin:0 2px 4px;display:flex;justify-content:space-between"><span>' + title + '</span><span data-led style="width:10px;height:10px;border-radius:50%;background:#333"></span></div><div data-keys style="display:grid;grid-template-columns:repeat(4,1fr);gap:3px"></div>';
+    document.body.appendChild(p);
+    return p;
+  };
+
+  // A PITATA Remote (devices/aura-pitataremote.js): 14 keys in a panel, light and vibration shown on the panel.
+  var PREM = { id: 'MOCK-PITATAREMOTE-0001', name: 'PITATA Remote-M0CK', rssi: -46 };
+  var prem = { connected: false, notifying: false, panel: null };
+  var PREM_COLORS = { red: '#ff3b30', green: '#30d158', blue: '#0a84ff', yellow: '#ffd60a', violet: '#bf5af2', cyan: '#64d2ff', white: '#fff', off: '#333' };
+  var premShow = function () {
+    if (prem.panel || !document.body) return;
+    var p = prem.panel = mockPanel('aura-mock-pitataremote', 'PITATA Remote (mock)', '#ffd60a');
+    ['1', '2', '3', 'a', '4', '5', '6', 'b', '7', '8', '9', 'c', '0', 'd'].forEach(function (k) {
+      var b = document.createElement('button');
+      b.textContent = k.toUpperCase();
+      b.style.cssText = 'padding:5px 0;border:0;border-radius:4px;background:#333;color:#fff;font:11px system-ui';
+      b.onclick = function () {
+        if (!prem.notifying) return;
+        log('PITATA Remote key', k);
+        emit('bluetooth.notification', { id: PREM.id, service: 'FFF0', characteristic: 'FFF1', value: new DataView(new TextEncoder().encode('short_' + k).buffer) });
+      };
+      p.querySelector('[data-keys]').appendChild(b);
+    });
+  };
+  var premHide = function () { if (prem.panel) prem.panel.remove(); prem.panel = null; };
+  var premCommand = function (text) {
+    var c = text.trim();
+    log('PITATA Remote command', c);
+    var led = prem.panel && prem.panel.querySelector('[data-led]');
+    if (c.indexOf('C_') === 0 && led) led.style.background = PREM_COLORS[c.slice(2)] || '#333';
+    if (c.indexOf('V_') === 0 && prem.panel && prem.panel.animate) prem.panel.animate([{ transform: 'translateX(-3px)' }, { transform: 'translateX(3px)' }, { transform: 'none' }], { duration: 60, iterations: c === 'V_long' ? 8 : 2 });
+  };
+
+  // A PITATA board (devices/aura-pitataboard.js): after BLERTMODE, writes a random number every few seconds in 10-byte records.
+  var PBRD = { id: 'MOCK-PITATABOARD-0001', name: 'PITATA-BOARD-MOCK', rssi: -49 };
+  var pbrd = { connected: false, notifying: false, rt: false, timer: null, stream: [], idleUntil: 0 };
+  var pbrdRecord = function (x, y, p, down) {
+    return [0, down ? 1 : 0, x & 255, (x >> 8) & 255, y & 255, (y >> 8) & 255, p & 255, (p >> 8) & 255, 0, 0];
+  };
+  var pbrdWrite = function () {
+    var n = 1 + Math.floor(Math.random() * 99), out = [];
+    log('PITATA board writes', n);
+    // Drawn upright after the driver's quarter turn (x = rawY, y = −rawX): raw x = 20000 − y, raw y = x.
+    inkNumber(n, 3000 + Math.random() * 800, 4000 + Math.random() * 800, 1400, 2200, 2000, 60).forEach(function (s) {
+      s.forEach(function (pt) { out.push(pbrdRecord(20000 - pt[1], pt[0], 300 + Math.round(Math.random() * 400), true)); });
+      var last = s[s.length - 1];
+      out.push(pbrdRecord(20000 - last[1], last[0] + 40, 0, false));
+    });
+    pbrd.stream = out;
+  };
+  var pbrdStart = function () {
+    clearInterval(pbrd.timer);
+    pbrd.stream = []; pbrd.idleUntil = Date.now() + 800;
+    pbrd.timer = setInterval(function () {
+      if (!pbrd.rt || !pbrd.notifying) return;
+      if (!pbrd.stream.length) {
+        if (Date.now() < pbrd.idleUntil) return;
+        pbrdWrite();
+      }
+      var chunk = [].concat.apply([], pbrd.stream.splice(0, 2));   // two records per notification
+      emit('bluetooth.notification', { id: PBRD.id, service: 'FEE1', characteristic: 'FEE4', value: new DataView(Uint8Array.from(chunk).buffer) });
+      if (!pbrd.stream.length) pbrd.idleUntil = Date.now() + 4000;
+    }, 20);
+  };
+  var pbrdStop = function () { clearInterval(pbrd.timer); pbrd.timer = null; pbrd.stream = []; pbrd.rt = false; };
+
+  // An Iarvel Pad (devices/aura-iarvel.js): advertises its service, writes a random number every few seconds.
+  var IAR_SERVICE = '58570001-B5A3-F393-E0A9-E50E24DCCA9E', IAR_NOTIFY = '58570003-B5A3-F393-E0A9-E50E24DCCA9E';
+  var IAR = { id: 'MOCK-IARVEL-0001', name: 'Iarvel-M0CK', rssi: -44 };
+  var iar = { connected: false, timer: null, stream: [], idleUntil: 0 };
+  var iarFrame = function (points) {
+    var b = [0x58, 0x57, 0, 0, 0, 0, 0, 0, 0, 0, points.length];
+    points.forEach(function (p) { b.push(p[2] ? 1 : 0, (p[0] >> 8) & 255, p[0] & 255, (p[1] >> 8) & 255, p[1] & 255); });
+    return b;
+  };
+  var iarWrite = function () {
+    var n = 1 + Math.floor(Math.random() * 99), frames = [];
+    log('Iarvel Pad writes', n);
+    inkNumber(n, 6000 + Math.random() * 2000, 12000 + Math.random() * 3000, 4000, 7000, 5600, 180).forEach(function (s) {
+      for (var i = 0; i < s.length; i += 6) frames.push(iarFrame(s.slice(i, i + 6).map(function (p) { return [p[0], p[1], 1]; })));
+      frames.push(iarFrame([]));   // count 0: pen up
+    });
+    iar.stream = frames;
+  };
+  var iarStart = function () {
+    clearInterval(iar.timer);
+    iar.stream = []; iar.idleUntil = Date.now() + 800;
+    iar.timer = setInterval(function () {
+      if (!iar.stream.length) {
+        if (Date.now() < iar.idleUntil) return;
+        iarWrite();
+      }
+      emit('bluetooth.notification', { id: IAR.id, service: IAR_SERVICE, characteristic: IAR_NOTIFY, value: new DataView(Uint8Array.from(iar.stream.shift()).buffer) });
+      if (!iar.stream.length) iar.idleUntil = Date.now() + 4000;
+    }, 25);
+  };
+  var iarStop = function () { clearInterval(iar.timer); iar.timer = null; iar.stream = []; };
 
   // A MysterBox (devices/aura-mysterbox.js): speaks the binary protocol and draws its screen in a small panel.
   // Click = tap, drag = swipe. &mysterbox=watch simulates the Watch.
@@ -1033,7 +1151,9 @@
       },
       scan: function (o) {
         clearInterval(scanTimer);
-        var found = [DEV, NOVA, NEO, PLB, BOX, LUM].filter(function (d) {
+        var found = [DEV, NOVA, NEO, PLB, BOX, LUM, PREM, PBRD, IAR].filter(function (d) {
+          if (d === PREM || d === PBRD) return !(o && o.services && o.services.length) && (!o || !o.name || o.name === d.name);
+          if (d === IAR) return !(o && o.services && o.services.length) || o.services.map(function (s) { return String(s).toUpperCase(); }).indexOf(IAR_SERVICE) >= 0;
           if (d === NEO) return neoMatches(o);
           if (d === LUM) return !o || ((!o.name || o.name === LUM.name) && (!o.namePrefix || LUM.name.indexOf(o.namePrefix) === 0) && !(o.services && o.services.length));
           if (d === BOX) return !o || ((!o.name || o.name === BOX.name) && (!o.namePrefix || BOX.name.indexOf(o.namePrefix) === 0) && !(o.services && o.services.length));
@@ -1078,6 +1198,26 @@
           nova.connected = true;
           return ok({ id: NOVA.id, name: NOVA.name, services: [{ uuid: NOVA_SERVICE, characteristics: [{ uuid: '69400002-B5A3-F393-E0A9-E50E24DCCA99', properties: ['write'] }, { uuid: NOVA_NOTIFY, properties: ['notify'] }] }] });
         }
+        if (id === PREM.id) {
+          prem.connected = true;
+          premShow();
+          log('PITATA Remote connected: press its keys in the panel');
+          return ok({ id: PREM.id, name: PREM.name, services: [{ uuid: 'FFF0', characteristics: [
+            { uuid: 'FFF1', properties: ['notify'] }, { uuid: 'FFF2', properties: ['write', 'notify'] }, { uuid: 'FFF3', properties: ['notify'] }] }] });
+        }
+        if (id === PBRD.id) {
+          pbrd.connected = true;
+          pbrdStart();
+          log('PITATA board connected: it writes a number every few seconds once in real-time mode');
+          return ok({ id: PBRD.id, name: PBRD.name, services: [
+            { uuid: 'FEE1', characteristics: [{ uuid: 'FEE2', properties: ['write'] }, { uuid: 'FEE3', properties: ['notify'] }, { uuid: 'FEE4', properties: ['notify'] }, { uuid: 'FEE5', properties: ['write', 'notify'] }] },
+            { uuid: '180F', characteristics: [{ uuid: '2A19', properties: ['read', 'notify'] }] }] });
+        }
+        if (id === IAR.id) {
+          iar.connected = true;
+          return ok({ id: IAR.id, name: IAR.name, services: [{ uuid: IAR_SERVICE, characteristics: [
+            { uuid: '58570002-B5A3-F393-E0A9-E50E24DCCA9E', properties: ['writeWithoutResponse'] }, { uuid: IAR_NOTIFY, properties: ['notify'] }] }] });
+        }
         if (id === PLB.id) {
           plb.connected = true; plb.light = 0;
           log('PLB connected: hold B to press its button');
@@ -1105,9 +1245,13 @@
         }
         if (id === NOVA.id) { nova.connected = false; novaStop(); return ok(); }
         if (id === PLB.id) { plb.connected = plb.notifying = false; return ok(); }
+        if (id === PREM.id) { var wasPrem = prem.connected; prem.connected = prem.notifying = false; premHide(); return ok().then(function () { if (wasPrem) emit('bluetooth.disconnected', { id: PREM.id }); }); }
+        if (id === PBRD.id) { var wasPbrd = pbrd.connected; pbrd.connected = pbrd.notifying = false; pbrdStop(); return ok().then(function () { if (wasPbrd) emit('bluetooth.disconnected', { id: PBRD.id }); }); }
+        if (id === IAR.id) { var wasIar = iar.connected; iar.connected = false; iarStop(); return ok().then(function () { if (wasIar) emit('bluetooth.disconnected', { id: IAR.id }); }); }
         connected = false; clearInterval(notifyTimer); return ok();
       },
       read: function (id, s, c) {
+        if (id === PBRD.id) return pbrd.connected ? ok(new DataView(Uint8Array.from([76]).buffer)) : fail('Not connected.');
         if (id === BOX.id) return boxOp('read', c, function (char) {
           return new DataView((char === boxId(4) ? new TextEncoder().encode(boxStatus()) : Uint8Array.from([box.face])).buffer);
         });
@@ -1125,6 +1269,27 @@
           var lb = bytes(data);
           if (String(c).toUpperCase() === LUM_WRITE && lb.length) lumCommand(lb);
           return o && o.withoutResponse ? Promise.resolve() : ok();
+        }
+        if (id === PREM.id) {
+          if (!prem.connected) return fail('Not connected.');
+          premCommand(new TextDecoder().decode(bytes(data)));
+          return ok();
+        }
+        if (id === PBRD.id) {
+          if (!pbrd.connected) return fail('Not connected.');
+          var cmd = new TextDecoder().decode(bytes(data));
+          log('PITATA board command', cmd);
+          if (cmd === 'BLERTMODE') {
+            pbrd.rt = true;
+            setTimeout(function () { emit('bluetooth.notification', { id: PBRD.id, service: 'FEE1', characteristic: 'FEE3', value: new DataView(new TextEncoder().encode('SETOK').buffer) }); }, 30);
+          }
+          return ok();
+        }
+        if (id === IAR.id) {
+          if (!iar.connected) return fail('Not connected.');
+          var ib = bytes(data);
+          if (ib[0] === 0x58 && ib[1] === 0x57 && ib[3] === 0x24) log('Iarvel Pad shows', ib[5] + ':' + (ib[6] < 10 ? '0' : '') + ib[6], '(counter ' + ib[4] + ')');
+          return Promise.resolve();
         }
         if (id === PLB.id) {
           if (!plb.connected) return fail('Not connected.');
@@ -1146,6 +1311,9 @@
         if (id === NEO.id) { if (!neo.connected) return fail('Aura: device is not connected.'); neo.notifying = true; return ok(); }
         if (id === NOVA.id) { if (!nova.connected) return fail('Not connected.'); novaStart(); return ok(); }
         if (id === PLB.id) { if (!plb.connected) return fail('Not connected.'); plb.notifying = true; return ok(); }
+        if (id === PREM.id) { if (!prem.connected) return fail('Not connected.'); prem.notifying = true; return ok(); }
+        if (id === PBRD.id) { if (!pbrd.connected) return fail('Not connected.'); if (String(characteristic).toUpperCase() === 'FEE4') pbrd.notifying = true; return ok(); }
+        if (id === IAR.id) { if (!iar.connected) return fail('Not connected.'); iarStart(); return ok(); }
         if (!connected) return fail('Not connected.');
         clearInterval(notifyTimer);
         notifyTimer = setInterval(function () {
@@ -1156,6 +1324,9 @@
       },
       stopNotifications: function (id, service, characteristic) {
         if (id === BOX.id) return boxOp('notify', characteristic, function (char) { box[char === boxId(3) ? 'events' : 'imu'] = false; });
+        if (id === PREM.id) { prem.notifying = false; return ok(); }
+        if (id === PBRD.id) { pbrd.notifying = false; return ok(); }
+        if (id === IAR.id) { iarStop(); return ok(); }
         if (id === NEO.id) neo.notifying = false; else if (id === LUM.id) lum.notifying = false; else if (id === PLB.id) plb.notifying = false; else if (id === NOVA.id) novaStop(); else clearInterval(notifyTimer); return ok(); },
     },
     peer: {

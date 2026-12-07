@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Iarvel Pad</title>
+  <script src="aurakit-i18n.js" data-default="fr" data-languages="fr,en"></script>
+  <style>
+    :root { color-scheme: dark; }
+    body { margin: 0; padding: 16px; padding-top: max(16px, env(safe-area-inset-top)); background: #000; color: #eee; font: 16px -apple-system, system-ui, sans-serif; }
+    h1 { font-size: 22px; margin: 0 0 12px; }
+    h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: #8e8e93; margin: 0 0 8px; font-weight: 600; }
+    section { background: #1c1c1e; border-radius: 12px; padding: 12px; margin-bottom: 12px; }
+    button { font: inherit; border-radius: 8px; border: 0; padding: 10px 12px; background: #0a84ff; color: #fff; }
+    button.secondary { background: #3a3a3c; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+    .row > button { flex: 1; }
+    #status { font-size: 14px; color: #8e8e93; margin-left: 8px; }
+    #ink { display: block; width: 100%; height: 300px; background: #fff; border-radius: 10px; touch-action: none; }
+    .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; font: 13px ui-monospace, "SF Mono", Menlo, monospace; }
+    .stats div { background: #2c2c2e; border-radius: 8px; padding: 8px; }
+    .stats b { display: block; color: #8e8e93; font: 600 11px -apple-system, system-ui, sans-serif; text-transform: uppercase; margin-bottom: 2px; }
+    label.check { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 15px; }
+    #snapshot { display: none; width: 100%; max-width: 200px; margin-top: 8px; border-radius: 8px; }
+    #log { font: 12px ui-monospace, monospace; white-space: pre-wrap; max-height: 220px; overflow: auto; color: #a1a1a6; -webkit-user-select: text; user-select: text; }
+    [disabled] { opacity: .4; }
+    header { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+    nav.lang { display: flex; gap: 2px; flex: 0 0 auto; }
+    nav.lang button { background: none; color: #8e8e93; padding: 4px 6px; font-size: 14px; }
+    nav.lang button[aria-current="true"] { color: #fff; font-weight: 600; }
+    #error { display: none; background: #3a1d1d; color: #ff9f99; border-radius: 10px; padding: 10px 12px; margin-bottom: 12px; font-size: 15px; }
+  
+    .time { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+    .time input { width: 64px; font: inherit; padding: 8px; border-radius: 8px; border: 0; background: #2c2c2e; color: #fff; text-align: center; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Iarvel Pad <span id="status" data-en="disconnected">déconnecté</span></h1>
+    <nav class="lang"><button data-set-lang="fr">FR</button><button data-set-lang="en">EN</button></nav>
+  </header>
+  <div id="error" role="alert"></div>
+
+  <section>
+    <button id="connect" data-en="Connect the pad">Connecter le pad</button>
+    <button id="disconnect" class="secondary" disabled data-en="Disconnect">Déconnecter</button>
+  </section>
+
+  <section>
+    <h2 data-en="Ink">Tracé</h2>
+    <canvas id="ink"></canvas>
+    <div class="row">
+      <button id="clear" class="secondary" data-en="Clear">Effacer</button>
+      <button id="undo" class="secondary" data-en="Undo stroke">Annuler le trait</button>
+    </div>
+    <div class="row">
+      <button id="svg" class="secondary" data-en="Copy SVG">Copier le SVG</button>
+      <button id="image" class="secondary" data-en="Image">Image</button>
+    </div>
+    <img id="snapshot" alt="">
+  </section>
+
+  <section>
+    <h2 data-en="Pad">Pad</h2>
+    <div class="stats">
+      <div><b>x · y</b><span id="xy">—</span></div>
+      <div><b>u · v</b><span id="uv">—</span></div>
+      <div><b data-en="Strokes">Traits</b><span id="strokes">0</span></div>
+    </div>
+  </section>
+
+  <section>
+    <h2 data-en="Time on the pad">Heure sur le pad</h2>
+    <div class="time">
+      <input id="hour" type="number" min="0" max="23" inputmode="numeric" placeholder="HH"> :
+      <input id="minute" type="number" min="0" max="59" inputmode="numeric" placeholder="MM">
+      <button id="sendTime" data-needs-device disabled data-en="Send">Envoyer</button>
+      <button id="now" class="secondary" data-needs-device disabled data-en="Now">Maintenant</button>
+    </div>
+  </section>
+
+  <section>
+    <h2 data-en="Log">Journal</h2>
+    <div id="log"></div>
+  </section>
+
+  <script src="aurakit-mock.js"></script>
+  <script src="devices/aura-iarvel.js"></script>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    // If a script did not load (wrong path, file not uploaded), say so instead of failing silently.
+    if (typeof window.t !== 'function') window.t = (fr) => fr;
+    const missing = [typeof AuraI18n === 'undefined' && 'aurakit-i18n.js', typeof AuraIarvel === 'undefined' && 'aura-iarvel.js'].filter(Boolean);
+    if (missing.length) {
+      const box = $('error');
+      box.textContent = 'Script(s) introuvable(s) / missing: ' + missing.join(', ') + ' (' + document.querySelector('script[src*="aura-iarvel.js"]').src.replace(/[^/]*$/, '') + ')';
+      box.style.display = 'block';
+      throw new Error('Missing ' + missing.join(', '));
+    }
+    const log = (s) => { $('log').textContent = new Date().toLocaleTimeString() + '  ' + s + '\n' + $('log').textContent; };
+    const STATES = {
+      permission: t("autorisation Bluetooth…", 'Bluetooth permission…'), scanning: t('recherche…', 'searching…'), connecting: t('connexion…', 'connecting…'), connected: t('connecté', 'connected'),
+      reconnecting: t('reconnexion…', 'reconnecting…'), disconnected: t('déconnecté', 'disconnected'),
+    };
+    const showError = (msg) => { $('error').textContent = msg || ''; $('error').style.display = msg ? 'block' : 'none'; };
+    const run = (fn) => async () => { try { await fn(); } catch (e) { showError(e.message); log('⚠️ ' + e.message); } };
+    const setConnected = (on) => {
+      $('connect').disabled = on;
+      $('disconnect').disabled = !on;
+      document.querySelectorAll('[data-needs-device]').forEach((b) => { b.disabled = !on; });
+    };
+    /** Status, discovered devices and errors: the same for every device. */
+    const watch = (device) => {
+      const seen = new Set();
+      device.on('discovered', (d) => { if (d.name && !seen.has(d.id)) { seen.add(d.id); log(t('BLE vu : ', 'BLE seen: ') + d.name + ' (' + d.rssi + ' dBm)'); } });
+      device.on('status', ({ state, name, attempt }) => {
+        $('status').textContent = (STATES[state] || state) + (name ? ' · ' + name : '') + (attempt ? ' #' + attempt : '');
+        setConnected(state === 'connected');
+        if (state === 'connected') showError('');
+        if (state !== 'scanning') log(t('état : ', 'state: ') + (STATES[state] || state) + (name ? ' (' + name + ')' : ''));
+      });
+    };
+    const connectWith = async (device) => {
+      showError('');
+      $('connect').disabled = true;
+      try { await device.connect(); }
+      catch (e) { $('status').textContent = STATES.disconnected; setConnected(false); throw e; }
+    };
+    let dev = null;
+    let frame = 0;
+    // Redraws at most once per animation frame.
+    const redraw = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        if (!dev) return;
+        dev.draw($('ink'), { color: '#0a84ff', lineWidth: 2.5 });
+        $('strokes').textContent = dev.strokes.length;
+      });
+    };
+    window.addEventListener('resize', redraw);
+    $('disconnect').onclick = run(() => dev.disconnect());
+    $('clear').onclick = () => { if (dev) dev.clear(); $('snapshot').style.display = 'none'; };
+    $('undo').onclick = () => dev && dev.undo();
+    $('svg').onclick = run(async () => {
+      if (!dev || !dev.strokes.length) return log(t('rien à copier', 'nothing to copy'));
+      const svg = dev.toSVG();
+      await navigator.clipboard.writeText(svg);
+      log(t('SVG copié (', 'SVG copied (') + svg.length + t(' caractères)', ' characters)'));
+    });
+    $('image').onclick = () => {
+      if (!dev || !dev.strokes.length) return log(t('rien à exporter', 'nothing to export'));
+      $('snapshot').src = dev.toDataURL();
+      $('snapshot').style.display = 'block';
+      log(t('image prête (500 × 800, PNG)', 'image ready (500 × 800, PNG)'));
+    };
+
+    $('connect').onclick = run(async () => {
+      dev = new AuraIarvel({ lang: AuraI18n.lang });
+      watch(dev);
+      dev.on('point', ({ x, y, u, v }) => { $('xy').textContent = x + ' · ' + y; $('uv').textContent = u.toFixed(2) + ' · ' + v.toFixed(2); });
+      dev.on('stroke', (s) => log(t('trait : ', 'stroke: ') + s.length + ' points'));
+      dev.on('change', redraw);
+      await connectWith(dev);
+    });
+    const sendTime = async (h, m) => { await dev.time(h, m); log(t('heure envoyée : ', 'time sent: ') + h + ':' + String(m).padStart(2, '0')); };
+    $('sendTime').onclick = run(() => sendTime(+$('hour').value, +$('minute').value));
+    $('now').onclick = run(() => { const d = new Date(); return sendTime(d.getHours(), d.getMinutes()); });
+
+    if (!AuraIarvel.isAvailable()) showError(t('Ouvrez cette page dans Aura (HTTPS, domaine en favori), ou ajoutez ?mock=host pour le simulateur.',
+      'Open this page in Aura (HTTPS, bookmarked domain), or add ?mock=host for the simulator.'));
+  </script>
+</body>
+</html>

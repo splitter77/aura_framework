@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>PITATA Remote</title>
+  <script src="../aurakit-i18n.js" data-default="fr" data-languages="fr,en"></script>
+  <style>
+    :root { color-scheme: dark; }
+    body { margin: 0; padding: 16px; padding-top: max(16px, env(safe-area-inset-top)); background: #000; color: #eee; font: 16px -apple-system, system-ui, sans-serif; }
+    h1 { font-size: 22px; margin: 0 0 12px; }
+    h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: #8e8e93; margin: 0 0 8px; font-weight: 600; }
+    section { background: #1c1c1e; border-radius: 12px; padding: 12px; margin-bottom: 12px; }
+    button { font: inherit; border-radius: 8px; border: 0; padding: 10px 12px; background: #0a84ff; color: #fff; }
+    button.secondary { background: #3a3a3c; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+    .row > button { flex: 1; }
+    #status { font-size: 14px; color: #8e8e93; margin-left: 8px; }
+    #ink { display: block; width: 100%; height: 300px; background: #fff; border-radius: 10px; touch-action: none; }
+    .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; font: 13px ui-monospace, "SF Mono", Menlo, monospace; }
+    .stats div { background: #2c2c2e; border-radius: 8px; padding: 8px; }
+    .stats b { display: block; color: #8e8e93; font: 600 11px -apple-system, system-ui, sans-serif; text-transform: uppercase; margin-bottom: 2px; }
+    label.check { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 15px; }
+    #snapshot { display: none; width: 100%; max-width: 200px; margin-top: 8px; border-radius: 8px; }
+    #log { font: 12px ui-monospace, monospace; white-space: pre-wrap; max-height: 220px; overflow: auto; color: #a1a1a6; -webkit-user-select: text; user-select: text; }
+    [disabled] { opacity: .4; }
+    header { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+    nav.lang { display: flex; gap: 2px; flex: 0 0 auto; }
+    nav.lang button { background: none; color: #8e8e93; padding: 4px 6px; font-size: 14px; }
+    nav.lang button[aria-current="true"] { color: #fff; font-weight: 600; }
+    #error { display: none; background: #3a1d1d; color: #ff9f99; border-radius: 10px; padding: 10px 12px; margin-bottom: 12px; font-size: 15px; }
+  
+    .keys { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+    .keys div { background: #2c2c2e; border-radius: 10px; padding: 14px 0; text-align: center; font: 600 20px -apple-system, system-ui, sans-serif; transition: background .3s; }
+    .keys div.hit { background: #0a84ff; transition: none; }
+    .colors button { flex: 1 1 22%; }
+    #last { font: 600 40px -apple-system, system-ui, sans-serif; text-align: center; padding: 8px 0; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>PITATA Remote <span id="status" data-en="disconnected">déconnecté</span></h1>
+    <nav class="lang"><button data-set-lang="fr">FR</button><button data-set-lang="en">EN</button></nav>
+  </header>
+  <div id="error" role="alert"></div>
+
+  <section>
+    <button id="connect" data-en="Connect the remote">Connecter la télécommande</button>
+    <button id="disconnect" class="secondary" disabled data-en="Disconnect">Déconnecter</button>
+  </section>
+
+  <section>
+    <h2 data-en="Keys">Touches</h2>
+    <div id="last">—</div>
+    <div class="keys" id="keys"></div>
+  </section>
+
+  <section>
+    <h2 data-en="Light">Lumière</h2>
+    <div class="row colors" id="colors"></div>
+  </section>
+
+  <section>
+    <h2 data-en="Vibration">Vibration</h2>
+    <div class="row">
+      <button id="short" data-needs-device disabled data-en="Short">Courte</button>
+      <button id="long" data-needs-device disabled data-en="Long">Longue</button>
+    </div>
+  </section>
+
+  <section>
+    <h2 data-en="Log">Journal</h2>
+    <div id="log"></div>
+  </section>
+
+  <script src="../aurakit-mock.js"></script>
+  <script src="../devices/aura-pitataremote.js"></script>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    // If a script did not load (wrong path, file not uploaded), say so instead of failing silently.
+    if (typeof window.t !== 'function') window.t = (fr) => fr;
+    const missing = [typeof AuraI18n === 'undefined' && 'aurakit-i18n.js', typeof AuraPitataRemote === 'undefined' && 'aura-pitataremote.js'].filter(Boolean);
+    if (missing.length) {
+      const box = $('error');
+      box.textContent = 'Script(s) introuvable(s) / missing: ' + missing.join(', ') + ' (' + document.querySelector('script[src*="aura-pitataremote.js"]').src.replace(/[^/]*$/, '') + ')';
+      box.style.display = 'block';
+      throw new Error('Missing ' + missing.join(', '));
+    }
+    const log = (s) => { $('log').textContent = new Date().toLocaleTimeString() + '  ' + s + '\n' + $('log').textContent; };
+    const STATES = {
+      permission: t("autorisation Bluetooth…", 'Bluetooth permission…'), scanning: t('recherche…', 'searching…'), connecting: t('connexion…', 'connecting…'), connected: t('connecté', 'connected'),
+      reconnecting: t('reconnexion…', 'reconnecting…'), disconnected: t('déconnecté', 'disconnected'),
+    };
+    const showError = (msg) => { $('error').textContent = msg || ''; $('error').style.display = msg ? 'block' : 'none'; };
+    const run = (fn) => async () => { try { await fn(); } catch (e) { showError(e.message); log('⚠️ ' + e.message); } };
+    const setConnected = (on) => {
+      $('connect').disabled = on;
+      $('disconnect').disabled = !on;
+      document.querySelectorAll('[data-needs-device]').forEach((b) => { b.disabled = !on; });
+    };
+    /** Status, discovered devices and errors: the same for every device. */
+    const watch = (device) => {
+      const seen = new Set();
+      device.on('discovered', (d) => { if (d.name && !seen.has(d.id)) { seen.add(d.id); log(t('BLE vu : ', 'BLE seen: ') + d.name + ' (' + d.rssi + ' dBm)'); } });
+      device.on('status', ({ state, name, attempt }) => {
+        $('status').textContent = (STATES[state] || state) + (name ? ' · ' + name : '') + (attempt ? ' #' + attempt : '');
+        setConnected(state === 'connected');
+        if (state === 'connected') showError('');
+        if (state !== 'scanning') log(t('état : ', 'state: ') + (STATES[state] || state) + (name ? ' (' + name + ')' : ''));
+      });
+    };
+    const connectWith = async (device) => {
+      showError('');
+      $('connect').disabled = true;
+      try { await device.connect(); }
+      catch (e) { $('status').textContent = STATES.disconnected; setConnected(false); throw e; }
+    };
+    let dev = null;
+    const LABELS = { red: ['Rouge', 'Red'], green: ['Vert', 'Green'], blue: ['Bleu', 'Blue'], yellow: ['Jaune', 'Yellow'],
+      violet: ['Violet', 'Violet'], cyan: ['Cyan', 'Cyan'], white: ['Blanc', 'White'], off: ['Éteinte', 'Off'] };
+    const SWATCH = { red: '#ff3b30', green: '#30d158', blue: '#0a84ff', yellow: '#ffd60a', violet: '#bf5af2', cyan: '#64d2ff', white: '#f2f2f7', off: '#3a3a3c' };
+
+    ['1', '2', '3', 'a', '4', '5', '6', 'b', '7', '8', '9', 'c', '0', 'd'].forEach((k) => {
+      const d = document.createElement('div');
+      d.id = 'key-' + k;
+      d.textContent = k.toUpperCase();
+      $('keys').appendChild(d);
+    });
+    AuraPitataRemote.COLORS.forEach((c) => {
+      const b = document.createElement('button');
+      b.textContent = t(LABELS[c][0], LABELS[c][1]);
+      b.disabled = true;
+      b.setAttribute('data-needs-device', '');
+      b.style.background = SWATCH[c];
+      b.style.color = c === 'white' || c === 'yellow' || c === 'cyan' ? '#000' : '#fff';
+      b.onclick = run(async () => { await dev.color(c); log(t('lumière : ', 'light: ') + c); });
+      $('colors').appendChild(b);
+    });
+
+    $('connect').onclick = run(async () => {
+      dev = new AuraPitataRemote({ lang: AuraI18n.lang });
+      watch(dev);
+      dev.on('press', ({ key, raw }) => {
+        $('last').textContent = key.toUpperCase();
+        const cell = $('key-' + key);
+        if (cell) { cell.classList.add('hit'); setTimeout(() => cell.classList.remove('hit'), 30); }
+        log(t('touche ', 'key ') + key.toUpperCase() + '  (' + raw + ')');
+      });
+      dev.on('data', ({ text }) => { if (!AuraPitataRemote.parseKey(text)) log(t('reçu : ', 'received: ') + text); });
+      await connectWith(dev);
+    });
+    $('disconnect').onclick = run(() => dev.disconnect());
+    $('short').onclick = run(() => dev.vibrate());
+    $('long').onclick = run(() => dev.vibrate(true));
+
+    if (!AuraPitataRemote.isAvailable()) showError(t('Ouvrez cette page dans Aura (HTTPS, domaine en favori), ou ajoutez ?mock=host pour le simulateur.',
+      'Open this page in Aura (HTTPS, bookmarked domain), or add ?mock=host for the simulator.'));
+  </script>
+</body>
+</html>
