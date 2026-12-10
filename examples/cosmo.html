@@ -1,0 +1,362 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>COSMOS Remote</title>
+  <link rel="stylesheet" href="../aurakit-ui.css">
+  <script src="../aurakit-i18n.js" data-default="fr" data-languages="fr,en"></script>
+  <script src="../aurakit-mock.js"></script>
+  <script src="../aurakit.js"></script>
+  <script src="../aurakit-ui.js"></script>
+  <script src="../devices/aura-cosmo.js"></script>
+  <style>
+    .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .st-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--ak-muted); margin-right: 6px; }
+    .st-dot.scanning, .st-dot.connecting, .st-dot.reconnecting { background: var(--ak-orange); animation: blink 1s infinite; }
+    .st-dot.connected { background: var(--ak-accent); }
+    .st-dot.capturing { background: var(--ak-green); }
+    @keyframes blink { 50% { opacity: .3; } }
+    nav.lang { display: flex; gap: 2px; }
+    nav.lang button { background: none; border: 0; color: var(--ak-muted); padding: 4px 6px; font-size: 14px; }
+    nav.lang button[aria-current="true"] { color: var(--ak-text); font-weight: 600; }
+
+    .last { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 12px; }
+    .last-key { font: 700 96px/1 -apple-system, system-ui, sans-serif; text-align: center; min-width: 120px;
+      font-variant-numeric: tabular-nums; transition: color .3s; color: var(--ak-muted); }
+    .last-key.hit { color: var(--ak-green); transition: none; }
+    .last-meta { font: 13px/1.6 ui-monospace, Menlo, monospace; color: var(--ak-muted); text-align: right; }
+    .last-meta b { color: var(--ak-text); font-weight: 600; }
+
+    .pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; max-width: 320px; margin: 4px auto; }
+    .key { position: relative; aspect-ratio: 1.5; border-radius: 14px; background: var(--ak-surface-2);
+      display: grid; place-items: center; font: 600 26px/1 -apple-system, system-ui, sans-serif;
+      transition: background .35s, transform .35s; }
+    .key small { position: absolute; bottom: 5px; font-size: 10px; font-weight: 500; color: var(--ak-muted); }
+    .key .n { position: absolute; top: 5px; right: 8px; font-size: 11px; font-weight: 600; color: var(--ak-muted); font-style: normal; }
+    .key.hit { background: var(--ak-green); color: #000; transform: scale(.94); transition: none; }
+    .key.hit small, .key.hit .n { color: #000; }
+    .key.bounce { background: var(--ak-orange); color: #000; transition: none; }
+
+    .entry { display: flex; align-items: center; gap: 10px; }
+    .entry-val { flex: 1; font: 600 30px/1.2 ui-monospace, Menlo, monospace; letter-spacing: 3px; min-height: 40px;
+      overflow-x: auto; white-space: nowrap; }
+    .entry-val:empty::before { content: '—'; color: var(--ak-muted); letter-spacing: 0; }
+    .entry-done { font-size: 14px; color: var(--ak-muted); }
+    .entry-done b { color: var(--ak-green); font-family: ui-monospace, Menlo, monospace; }
+
+    .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; text-align: center; }
+    .stats div { background: var(--ak-surface-2); border-radius: 10px; padding: 8px 4px; }
+    .stats b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; }
+    .stats span { font-size: 11px; color: var(--ak-muted); }
+
+    .hist { list-style: none; margin: 0; padding: 0; max-height: 220px; overflow: auto;
+      font: 13px/1.5 ui-monospace, Menlo, monospace; }
+    .hist li { display: grid; grid-template-columns: 2.5em 1fr 1fr 1fr; gap: 6px; padding: 3px 0;
+      border-bottom: 1px solid var(--ak-surface-2); }
+    .hist li b { color: var(--ak-green); }
+    .hist li.warn b { color: var(--ak-orange); }
+    .hist li span { color: var(--ak-muted); text-align: right; }
+
+    .opt { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 0;
+      border-bottom: 1px solid var(--ak-surface-2); font-size: 15px; }
+    .opt:last-child { border-bottom: 0; }
+    .opt input { width: 22px; height: 22px; accent-color: var(--ak-green); flex: none; }
+
+    .log { max-height: 300px; }
+    .log .tx { color: var(--ak-accent); }
+    .log .rx { color: #c7c7cc; }
+    .log .ev { color: var(--ak-orange); }
+    .log .er { color: var(--ak-red); }
+    .warnbox { border-left: 3px solid var(--ak-orange); font-size: 14px; }
+    .warnbox p { margin: 4px 0; }
+  </style>
+</head>
+<body class="ak">
+  <div class="top">
+    <a class="ak-back" href="./" data-en="‹ Examples">‹ Exemples</a>
+    <nav class="lang"><button data-set-lang="fr">FR</button><button data-set-lang="en">EN</button></nav>
+  </div>
+  <div class="top">
+    <h1>COSMOS Remote</h1>
+    <span class="ak-pill"><i class="st-dot" id="dot"></i><span id="stateTxt">—</span></span>
+  </div>
+  <p class="ak-muted">Bluetooth : <span id="bt">…</span> · <span id="devName">—</span></p>
+
+  <div class="ak-card warnbox" id="envWarn" hidden></div>
+
+  <div class="ak-card">
+    <div class="ak-row">
+      <button class="ak-btn primary" id="connect" data-en="Connect">Connecter</button>
+      <button class="ak-btn red" id="disconnect" disabled data-en="Disconnect">Déconnecter</button>
+    </div>
+    <div class="ak-row" style="margin-top:8px">
+      <button class="ak-btn" id="capture" disabled>Capture : —</button>
+      <button class="ak-btn" id="ping" disabled>Ping</button>
+    </div>
+  </div>
+
+  <h2 data-en="Vibration (experimental)">Vibration (expérimental)</h2>
+  <div class="ak-card">
+    <p class="warnbox" style="padding-left:10px;margin-top:0" data-en="The COSMOS protocol has no vibration command (only capture and ping). This button sends a guessed command: the remote will probably answer unknown_op. Outside the protocol, at your own risk.">Le protocole COSMOS n'a pas de commande de vibration (seulement capture et ping). Ce bouton envoie une commande devinée : la télécommande répondra sans doute unknown_op. Hors protocole, à vos risques.</p>
+    <div class="ak-row">
+      <select class="ak-input" id="vibOp" style="flex:2">
+        <option>vibrate</option><option>buzz</option><option>haptic</option><option>setVibration</option><option>beep</option>
+      </select>
+      <input class="ak-input" id="vibMs" type="number" min="10" max="2000" step="10" value="200" style="flex:1" aria-label="ms">
+    </div>
+    <p><button class="ak-btn" id="vibrate" disabled style="width:100%" data-en="Send the vibration">Envoyer la vibration</button></p>
+    <pre class="ak-log" id="vibResult">—</pre>
+  </div>
+
+  <h2 data-en="Last button">Dernier bouton</h2>
+  <div class="ak-card last">
+    <div class="last-key" id="lastKey">·</div>
+    <div class="last-meta">
+      raw <b id="lastRaw">—</b><br>
+      ts <b id="lastTs">—</b> ms<br>
+      <span data-en="gap">écart</span> <b id="lastGap">—</b><br>
+      ping <b id="rtt">—</b>
+    </div>
+  </div>
+
+  <h2 data-en="Keypad">Clavier</h2>
+  <div class="ak-card">
+    <div class="pad" id="pad"></div>
+    <p class="ak-muted" style="text-align:center;font-size:13px" data-en="Each key lights up when its event arrives. Orange = filtered A/B bounce (&lt; 80 ms).">Chaque touche s'allume quand son événement arrive. Orange = rebond A/B filtré (&lt; 80 ms).</p>
+  </div>
+
+  <h2 data-en="Entry test">Test de saisie</h2>
+  <div class="ak-card">
+    <div class="entry">
+      <div class="entry-val" id="entry"></div>
+      <button class="ak-btn" id="entryClear" style="flex:none;min-height:40px;padding:8px 12px" data-en="Clear">Effacer</button>
+    </div>
+    <p class="entry-done" id="entryDone" data-en-html="Tap digits, <b>A</b> deletes, <b>B</b> submits.">Tapez des chiffres, <b>A</b> efface, <b>B</b> valide.</p>
+  </div>
+
+  <h2 data-en="Counters">Compteurs</h2>
+  <div class="ak-card">
+    <div class="stats">
+      <div><b id="cTaps">0</b><span data-en="taps">appuis</span></div>
+      <div><b id="cBounce">0</b><span data-en="bounces">rebonds</span></div>
+      <div><b id="cReassert">0</b><span data-en="re-asserts">relances</span></div>
+      <div><b id="cStatus">0</b><span>status</span></div>
+    </div>
+  </div>
+
+  <h2 data-en="History">Historique</h2>
+  <div class="ak-card">
+    <ul class="hist" id="hist"><li style="display:block;color:var(--ak-muted)" data-en="No button yet.">Aucun bouton pour l'instant.</li></ul>
+  </div>
+
+  <h2 data-en="Last status">Dernier status</h2>
+  <div class="ak-card"><pre class="ak-log" id="snap">—</pre></div>
+
+  <h2>Options</h2>
+  <div class="ak-card">
+    <label class="opt"><span data-en="Vibrate on each tap">Vibrer à chaque appui</span> <input type="checkbox" id="oHaptic" checked></label>
+    <label class="opt"><span data-en="Switch capture back on if turned off elsewhere">Remettre la capture si elle est coupée ailleurs</span> <input type="checkbox" id="oKeep" checked></label>
+    <label class="opt"><span data-en="Hand the keypad back when the page goes to the background">Rendre le clavier quand la page passe en arrière-plan</span> <input type="checkbox" id="oBg" checked></label>
+    <label class="opt"><span data-en="Show status frames in the log">Afficher les trames status dans le journal</span> <input type="checkbox" id="oShowStatus"></label>
+  </div>
+
+  <h2 class="top" style="display:flex"><span data-en="Log">Journal</span> <button class="ak-btn" id="logClear" style="flex:none;min-height:0;padding:4px 10px;font-size:12px;text-transform:none" data-en="Clear">Effacer</button></h2>
+  <div class="ak-card"><pre class="ak-log log" id="log"></pre></div>
+
+  <div class="ak-card warnbox" id="mockHelp" hidden>
+    <p data-en-html="<b>Simulator.</b> The fake remote's panel is at the bottom right once connected: 0–9, A, B; ≈A / ≈B = bounce, X = another app switches capture off, D = link drop."><b>Simulateur.</b> Le panneau de la fausse télécommande est en bas à droite une fois connectée : 0–9, A, B ; ≈A / ≈B = rebond, X = une autre app coupe la capture, D = coupure du lien.</p>
+  </div>
+
+  <div class="ak-card warnbox">
+    <p data-en="Tap the buttons, don't hold them: holding a digit for 2 s changes the remote's mode, holding B for 10 s resets it.">Appuyez brièvement, ne maintenez pas : maintenir un chiffre 2 s change le mode de la télécommande, maintenir B 10 s la réinitialise.</p>
+    <p data-en="Never pair it in Bluetooth settings; tap Don't Allow on any pairing request. Don't use it at the same time as the Cosmos Connect app.">Ne l'appairez jamais dans les réglages Bluetooth ; touchez « Refuser » à toute demande d'appairage. Ne l'utilisez pas en même temps que l'app Cosmos Connect.</p>
+  </div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    if (typeof window.t !== 'function') window.t = (fr) => fr;
+    const remote = new AuraCosmo();
+    const STATES = {
+      idle: t('Déconnectée', 'Disconnected'), scanning: t('Recherche…', 'Scanning…'), connecting: t('Connexion…', 'Connecting…'),
+      connected: t('Connectée · capture coupée', 'Connected · capture off'), capturing: t('Prête — appuyez sur un bouton', 'Ready — press a button'),
+      reconnecting: t('Reconnexion…', 'Reconnecting…'),
+    };
+    const isMock = !!(window.Aura && window.Aura.__mock);
+    if (isMock) $('mockHelp').hidden = false;
+
+    // ---------------------------------------------------------------- log
+    const logEl = $('log');
+    function log(text, cls) {
+      const line = document.createElement('div');
+      if (cls) line.className = cls;
+      const d = new Date();
+      line.textContent = d.toLocaleTimeString('fr-FR', { hour12: false }) + '.' + String(d.getMilliseconds()).padStart(3, '0') + '  ' + text;
+      logEl.prepend(line);
+      while (logEl.childNodes.length > 300) logEl.lastChild.remove();
+    }
+    $('logClear').onclick = () => { logEl.textContent = ''; };
+
+    // ---------------------------------------------------------------- keypad
+    const LAYOUT = [['1'], ['2'], ['3'], ['4'], ['5'], ['6'], ['7'], ['8'], ['9'], ['A', 'backspace'], ['0'], ['B', 'enter']];
+    const keyEls = {}, counts = {};
+    LAYOUT.forEach(([k, sub]) => {
+      const el = document.createElement('div');
+      el.className = 'key';
+      el.innerHTML = '<span></span><i class="n"></i>' + (sub ? '<small>' + sub + '</small>' : '');
+      el.firstChild.textContent = k;
+      keyEls[k] = el; counts[k] = 0;
+      $('pad').appendChild(el);
+    });
+    function hit(k, cls) {
+      const el = keyEls[k]; if (!el) return;
+      el.classList.remove('hit', 'bounce'); void el.offsetWidth; el.classList.add(cls);
+      clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove(cls), 180);
+    }
+
+    // ---------------------------------------------------------------- state
+    const n = { taps: 0, bounce: 0, reassert: 0, status: 0 };
+    const bump = (k) => { n[k]++; $('c' + k[0].toUpperCase() + k.slice(1)).textContent = n[k]; };
+
+    function render() {
+      const s = remote.state;
+      $('dot').className = 'st-dot ' + s;
+      $('stateTxt').textContent = STATES[s] || s;
+      const linked = remote.connected;
+      $('connect').disabled = s !== 'idle';
+      $('disconnect').disabled = s === 'idle' || s === 'scanning';
+      $('capture').disabled = !linked;
+      $('ping').disabled = !linked;
+      $('vibrate').disabled = !linked;
+      const c = remote.capture;
+      $('capture').textContent = 'Capture : ' + (c === true ? 'ON' : c === false ? 'off' : '—');
+      $('capture').className = 'ak-btn' + (c === true ? ' green' : '');
+      $('devName').textContent = remote.device ? remote.name : '—';
+    }
+    remote.on('state', (s) => { log(t('état → ', 'state → ') + s, 'ev'); render(); });
+    remote.on('capture', render);
+    remote.on('log', (text) => log(text, 'ev'));
+
+    // ---------------------------------------------------------------- frames
+    remote.on('tx', ({ json }) => log('→ ' + json, 'tx'));
+    remote.on('rx', ({ text, frame }) => {
+      if (frame && frame.t === 'status' && !$('oShowStatus').checked) return;
+      log('← ' + text, 'rx');
+    });
+    remote.on('unreadable', (text) => log(t('trame illisible (', 'unreadable frame (') + text.length + ' bytes): ' + text.slice(0, 60), 'er'));
+    remote.on('remoteError', (f) => log(t('erreur de la télécommande ', 'remote error ') + (f.code || '?') + ': ' + (f.msg || ''), 'er'));
+    remote.on('status', (snap) => { bump('status'); $('snap').textContent = JSON.stringify(snap, null, 2); });
+    remote.on('reassert', () => bump('reassert'));
+    remote.on('bounce', ({ button, dt }) => {
+      bump('bounce'); hit(button, 'bounce');
+      log(t('rebond de ', 'bounce of ') + button + t(' filtré (', ' filtered (') + dt + ' ms)', 'ev');
+      addHist(button, '—', t('rebond ', 'bounce ') + dt + ' ms', true);
+    });
+
+    // ---------------------------------------------------------------- buttons
+    let entry = '';
+    remote.on('button', ({ button, raw, ts, gap }) => {
+      bump('taps');
+      counts[button]++;
+      keyEls[button].querySelector('.n').textContent = counts[button];
+      hit(button, 'hit');
+      const lk = $('lastKey');
+      lk.textContent = button; lk.classList.remove('hit'); void lk.offsetWidth; lk.classList.add('hit');
+      clearTimeout(lk._t); lk._t = setTimeout(() => lk.classList.remove('hit'), 250);
+      $('lastRaw').textContent = JSON.stringify(raw);
+      $('lastTs').textContent = ts;
+      $('lastGap').textContent = gap == null ? '—' : gap + ' ms';
+      addHist(button, ts, gap == null ? '' : '+' + gap + ' ms');
+      if ($('oHaptic').checked) AuraKit.haptics.tap();
+
+      if (button === 'A') entry = entry.slice(0, -1);
+      else if (button === 'B') {
+        if (entry) {
+          $('entryDone').innerHTML = t('Validé : ', 'Submitted: ') + '<b></b>';
+          $('entryDone').lastChild.textContent = entry;
+          AuraKit.haptics.success();
+        }
+        entry = '';
+      } else entry += button;
+      $('entry').textContent = entry;
+    });
+    $('entryClear').onclick = () => { entry = ''; $('entry').textContent = ''; };
+
+    function addHist(button, ts, info, warn) {
+      const ul = $('hist');
+      if (!ul.querySelector('li b')) ul.innerHTML = '';
+      const li = document.createElement('li');
+      if (warn) li.className = 'warn';
+      li.innerHTML = '<b></b><span></span><span></span><span></span>';
+      li.children[0].textContent = button;
+      li.children[1].textContent = ts;
+      li.children[2].textContent = info;
+      li.children[3].textContent = new Date().toLocaleTimeString('fr-FR', { hour12: false });
+      ul.prepend(li);
+      while (ul.children.length > 100) ul.lastChild.remove();
+    }
+
+    // ---------------------------------------------------------------- controls
+    $('connect').onclick = async () => {
+      try { await remote.connect(); }
+      catch (e) { log(t('Connexion impossible : ', 'Could not connect: ') + e.message, 'er'); AuraUI.toast(e.message); }
+    };
+    $('disconnect').onclick = () => remote.disconnect();
+    $('capture').onclick = async () => {
+      const on = !remote.wantsCapture;
+      try { await remote.setCapture(on); } catch (e) { log('Capture : ' + e.message, 'er'); AuraUI.toast(e.message); }
+    };
+    $('ping').onclick = async () => {
+      try { const ms = await remote.ping(); $('rtt').textContent = ms + ' ms'; log('ping ' + ms + ' ms', 'ev'); }
+      catch (e) { $('rtt').textContent = t('échec', 'failed'); log('Ping : ' + e.message, 'er'); }
+    };
+    $('vibrate').onclick = async () => {
+      const op = $('vibOp').value, ms = Math.max(10, Math.min(2000, +$('vibMs').value || 200));
+      $('vibResult').textContent = '→ ' + op + ' { ms: ' + ms + ' }…';
+      try {
+        const ack = await remote.send(op, { ms: ms });
+        $('vibResult').textContent = t('✅ accepté : ', '✅ accepted: ') + JSON.stringify(ack);
+        log(op + t(' accepté', ' accepted'), 'ev');
+      } catch (e) {
+        $('vibResult').textContent = t('❌ refusé : ', '❌ refused: ') + e.message;
+        log(op + ' : ' + e.message, 'er');
+      }
+    };
+    $('oKeep').onchange = (e) => { remote.options.keepCapture = e.target.checked; };
+
+    // ---------------------------------------------------------------- background (protocol section 5, step 7)
+    let resumeCapture = false;
+    document.addEventListener('visibilitychange', () => {
+      if (!remote.connected || !$('oBg').checked) return;
+      if (document.hidden) {
+        resumeCapture = remote.wantsCapture;
+        if (resumeCapture) { log(t('Arrière-plan : capture coupée', 'Background: capture off'), 'ev'); remote.setCapture(false).catch(() => {}); }
+      } else if (resumeCapture) {
+        resumeCapture = false;
+        log(t('Retour : capture remise', 'Back: capture on'), 'ev');
+        remote.setCapture(true).catch((e) => log('Capture : ' + e.message, 'er'));
+      }
+    });
+    // Leaving the page: hand the keypad back if we can (the Bluetooth link closes with the page).
+    window.addEventListener('pagehide', () => { if (remote.connected) remote.disconnect(); });
+
+    // ---------------------------------------------------------------- environment
+    AuraKit.ready().then(async (env) => {
+      if (!env.available) {
+        $('bt').textContent = t('indisponible', 'unavailable');
+        $('envWarn').hidden = false;
+        $('envWarn').innerHTML = '<p></p><p class="ak-muted"></p>';
+        $('envWarn').firstChild.textContent = env.reason;
+        $('envWarn').lastChild.textContent = t('Ouvrez cette page dans Aura (HTTPS, domaine en favori), ou ajoutez ?mock=host pour le simulateur.',
+          'Open this page in Aura (HTTPS, bookmarked domain), or add ?mock=host for the simulator.');
+        $('connect').disabled = true;
+        return;
+      }
+      try { $('bt').textContent = await AuraKit.ble.state(); } catch (e) { $('bt').textContent = e.message; }
+      AuraKit.on('bluetooth.state', ({ state }) => { $('bt').textContent = state; });
+      render();
+    });
+    render();
+  </script>
+</body>
+</html>

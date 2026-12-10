@@ -20,6 +20,7 @@
  * "Lumen-ZY-Duo" (devices/aura-lumenduo.js), with its 160 × 80 display and L / R buttons in a panel,
  * "PITATA Remote-M0CK" (devices/aura-pitataremote.js), with its 14 keys and its light in a panel,
  * "PITATA-BOARD-MOCK" (devices/aura-pitataboard.js), a slate that writes a random number every few seconds,
+ * "COSMOS Remote (mock)" (devices/aura-cosmo.js), with its keypad, bounces, capture off elsewhere and link drop in a panel,
  * and "Iarvel-M0CK" (devices/aura-iarvel.js), a writing pad that writes a random number every few seconds. */
 (function () {
   'use strict';
@@ -545,6 +546,69 @@
     var led = prem.panel && prem.panel.querySelector('[data-led]');
     if (c.indexOf('C_') === 0 && led) led.style.background = PREM_COLORS[c.slice(2)] || '#333';
     if (c.indexOf('V_') === 0 && prem.panel && prem.panel.animate) prem.panel.animate([{ transform: 'translateX(-3px)' }, { transform: 'translateX(3px)' }, { transform: 'none' }], { duration: 60, iterations: c === 'V_long' ? 8 : 2 });
+  };
+
+  // A COSMOS Connect Remote (devices/aura-cosmo.js): JSON commands on C05E0002, JSON frames on C05E0003.
+  // Its panel: 0–9, A (backspace), B (enter); "≈A" / "≈B" = a bounce (two frames 20 ms apart),
+  // "X" = another app switches capture off, "D" = the link drops (the remote comes back 2 s later).
+  // As the real firmware may do, a disconnect does NOT switch capture off.
+  var COSMO_SERVICE = 'C05E0001-B1AC-4B0C-8F00-C05E00000001', COSMO_COMMAND = 'C05E0002-B1AC-4B0C-8F00-C05E00000001', COSMO_STATUS = 'C05E0003-B1AC-4B0C-8F00-C05E00000001';
+  var COSMO = { id: 'MOCK-COSMO-0001', name: 'COSMOS Remote (mock)', rssi: -48 };
+  var cosmo = { connected: false, notifying: false, capture: false, available: true, boot: Date.now(), timer: null, panel: null };
+  var cosmoWanted = function (o) { return !!(o && o.services && o.services.some(function (s) { return String(s).toUpperCase() === COSMO_SERVICE; })); };
+  var cosmoUptime = function () { return Date.now() - cosmo.boot; };
+  var cosmoSend = function (obj) {
+    if (!cosmo.connected || !cosmo.notifying) return;
+    emit('bluetooth.notification', { id: COSMO.id, service: COSMO_SERVICE, characteristic: COSMO_STATUS, value: new DataView(new TextEncoder().encode(JSON.stringify(obj)).buffer) });
+  };
+  var cosmoStatus = function () { cosmoSend({ v: 1, t: 'status', snapshot: { inputCapture: cosmo.capture, mode: 'stage', battery: 87, fw: 'mock-1.0', clients: 1 } }); };
+  var cosmoPress = function (k) {
+    var raw = { A: 'backspace', B: 'enter' }[k] || k;
+    if (!cosmo.capture) { log('COSMOS Remote tap', raw, '— capture off: the remote handles it itself'); return; }
+    cosmoSend({ v: 1, t: 'key', key: raw, ts: cosmoUptime() });
+  };
+  var cosmoDrop = function () {
+    if (!cosmo.connected) return;
+    log('COSMOS Remote: link dropped (back in 2 s)');
+    cosmo.connected = cosmo.notifying = cosmo.available = false;
+    clearInterval(cosmo.timer);
+    emit('bluetooth.disconnected', { id: COSMO.id });
+    setTimeout(function () { cosmo.available = true; }, 2000);
+  };
+  var cosmoShow = function () {
+    if (cosmo.panel || !document.body) return;
+    var p = cosmo.panel = mockPanel('aura-mock-cosmo', 'COSMOS Remote (mock)', '#bf5af2');
+    var keys = p.querySelector('[data-keys]');
+    keys.style.gridTemplateColumns = 'repeat(3,1fr)';
+    [['1'], ['2'], ['3'], ['4'], ['5'], ['6'], ['7'], ['8'], ['9'], ['A'], ['0'], ['B'],
+      ['≈A', function () { cosmoPress('A'); setTimeout(function () { cosmoPress('A'); }, 20); }],
+      ['≈B', function () { cosmoPress('B'); setTimeout(function () { cosmoPress('B'); }, 20); }],
+      ['X', function () { log('COSMOS Remote: another app switches capture off'); cosmo.capture = false; cosmoStatus(); }],
+      ['D', cosmoDrop]].forEach(function (k, i) {
+      var b = document.createElement('button');
+      b.textContent = k[0];
+      b.title = { '≈A': 'bounce A', '≈B': 'bounce B', X: 'capture off elsewhere', D: 'link drop' }[k[0]] || '';
+      b.style.cssText = 'padding:5px 0;border:0;border-radius:4px;color:#fff;font:11px system-ui;background:' + (i < 12 ? '#333' : '#4a2a5a');
+      b.onclick = k[1] || function () { cosmoPress(k[0]); };
+      keys.appendChild(b);
+    });
+  };
+  var cosmoHide = function () { if (cosmo.panel) cosmo.panel.remove(); cosmo.panel = null; };
+  var cosmoCommand = function (text) {
+    log('COSMOS Remote ←', text);
+    var m; try { m = JSON.parse(text); } catch (e) { m = null; }
+    setTimeout(function () {
+      if (!m || m.v !== 1) { cosmoSend({ v: 1, t: 'err', id: m && m.id, code: 'bad_json', msg: 'unreadable' }); return; }
+      if (m.op === 'ping') { cosmoSend({ v: 1, t: 'ack', id: m.id, ok: true, data: { uptime: cosmoUptime() } }); return; }
+      if (m.op === 'setInputCapture') {
+        if (!m.args || typeof m.args.enabled !== 'boolean') { cosmoSend({ v: 1, t: 'err', id: m.id, code: 'bad_args', msg: 'enabled must be a boolean' }); return; }
+        cosmo.capture = m.args.enabled;
+        cosmoSend({ v: 1, t: 'ack', id: m.id, ok: true });
+        setTimeout(cosmoStatus, 60);
+        return;
+      }
+      cosmoSend({ v: 1, t: 'err', id: m.id, code: 'unknown_op', msg: m.op });
+    }, 25 + Math.random() * 30);
   };
 
   // A PITATA board (devices/aura-pitataboard.js): after BLERTMODE, writes a random number every few seconds in 10-byte records.
@@ -1146,12 +1210,15 @@
     bluetooth: {
       state: function () { return ok('poweredOn'); },
       requestDevice: function (o) {
+        if (cosmoWanted(o)) return cosmo.available ? new Promise(function (r) { setTimeout(function () { r(Object.assign({}, COSMO)); }, 600); })
+          : new Promise(function (_, j) { setTimeout(function () { j(new Error('No matching device found.')); }, 2000); });
         return matches(o) ? new Promise(function (r) { setTimeout(function () { r(Object.assign({}, DEV)); }, 400); })
           : new Promise(function (_, j) { setTimeout(function () { j(new Error('No matching device found.')); }, Math.min(((o && o.timeout) || 10) * 1000, 2000)); });
       },
       scan: function (o) {
         clearInterval(scanTimer);
-        var found = [DEV, NOVA, NEO, PLB, BOX, LUM, PREM, PBRD, IAR].filter(function (d) {
+        var found = [DEV, NOVA, NEO, PLB, BOX, LUM, PREM, PBRD, IAR, COSMO].filter(function (d) {
+          if (d === COSMO) return cosmo.available && (!(o && o.services && o.services.length) || cosmoWanted(o));
           if (d === PREM || d === PBRD) return !(o && o.services && o.services.length) && (!o || !o.name || o.name === d.name);
           if (d === IAR) return !(o && o.services && o.services.length) || o.services.map(function (s) { return String(s).toUpperCase(); }).indexOf(IAR_SERVICE) >= 0;
           if (d === NEO) return neoMatches(o);
@@ -1197,6 +1264,14 @@
         if (id === NOVA.id) {
           nova.connected = true;
           return ok({ id: NOVA.id, name: NOVA.name, services: [{ uuid: NOVA_SERVICE, characteristics: [{ uuid: '69400002-B5A3-F393-E0A9-E50E24DCCA99', properties: ['write'] }, { uuid: NOVA_NOTIFY, properties: ['notify'] }] }] });
+        }
+        if (id === COSMO.id) {
+          if (!cosmo.available) return new Promise(function (_, j) { setTimeout(function () { j(new Error('Connection timed out.')); }, 1500); });
+          cosmo.connected = true;
+          cosmoShow();
+          log('COSMOS Remote connected: press its keys in the panel');
+          return ok({ id: COSMO.id, name: COSMO.name, services: [{ uuid: COSMO_SERVICE, characteristics: [
+            { uuid: COSMO_COMMAND, properties: ['write'] }, { uuid: COSMO_STATUS, properties: ['read', 'notify'] }] }] });
         }
         if (id === PREM.id) {
           prem.connected = true;
@@ -1245,12 +1320,18 @@
         }
         if (id === NOVA.id) { nova.connected = false; novaStop(); return ok(); }
         if (id === PLB.id) { plb.connected = plb.notifying = false; return ok(); }
+        if (id === COSMO.id) {
+          cosmo.connected = cosmo.notifying = false; clearInterval(cosmo.timer); cosmoHide();
+          log('COSMOS Remote disconnected, capture left', cosmo.capture ? 'ON (!)' : 'off');
+          return ok();
+        }
         if (id === PREM.id) { var wasPrem = prem.connected; prem.connected = prem.notifying = false; premHide(); return ok().then(function () { if (wasPrem) emit('bluetooth.disconnected', { id: PREM.id }); }); }
         if (id === PBRD.id) { var wasPbrd = pbrd.connected; pbrd.connected = pbrd.notifying = false; pbrdStop(); return ok().then(function () { if (wasPbrd) emit('bluetooth.disconnected', { id: PBRD.id }); }); }
         if (id === IAR.id) { var wasIar = iar.connected; iar.connected = false; iarStop(); return ok().then(function () { if (wasIar) emit('bluetooth.disconnected', { id: IAR.id }); }); }
         connected = false; clearInterval(notifyTimer); return ok();
       },
       read: function (id, s, c) {
+        if (id === COSMO.id) return cosmo.connected ? ok(new DataView(new TextEncoder().encode(JSON.stringify({ v: 1, t: 'status', snapshot: { inputCapture: cosmo.capture } })).buffer)) : fail('Not connected.');
         if (id === PBRD.id) return pbrd.connected ? ok(new DataView(Uint8Array.from([76]).buffer)) : fail('Not connected.');
         if (id === BOX.id) return boxOp('read', c, function (char) {
           return new DataView((char === boxId(4) ? new TextEncoder().encode(boxStatus()) : Uint8Array.from([box.face])).buffer);
@@ -1269,6 +1350,11 @@
           var lb = bytes(data);
           if (String(c).toUpperCase() === LUM_WRITE && lb.length) lumCommand(lb);
           return o && o.withoutResponse ? Promise.resolve() : ok();
+        }
+        if (id === COSMO.id) {
+          if (!cosmo.connected) return fail('Not connected.');
+          cosmoCommand(new TextDecoder().decode(bytes(data)));
+          return ok();
         }
         if (id === PREM.id) {
           if (!prem.connected) return fail('Not connected.');
@@ -1312,6 +1398,14 @@
         if (id === NOVA.id) { if (!nova.connected) return fail('Not connected.'); novaStart(); return ok(); }
         if (id === PLB.id) { if (!plb.connected) return fail('Not connected.'); plb.notifying = true; return ok(); }
         if (id === PREM.id) { if (!prem.connected) return fail('Not connected.'); prem.notifying = true; return ok(); }
+        if (id === COSMO.id) {
+          if (!cosmo.connected) return fail('Not connected.');
+          cosmo.notifying = true;
+          clearInterval(cosmo.timer);
+          cosmo.timer = setInterval(cosmoStatus, 2000);
+          setTimeout(cosmoStatus, 100);
+          return ok();
+        }
         if (id === PBRD.id) { if (!pbrd.connected) return fail('Not connected.'); if (String(characteristic).toUpperCase() === 'FEE4') pbrd.notifying = true; return ok(); }
         if (id === IAR.id) { if (!iar.connected) return fail('Not connected.'); iarStart(); return ok(); }
         if (!connected) return fail('Not connected.');
@@ -1325,6 +1419,7 @@
       stopNotifications: function (id, service, characteristic) {
         if (id === BOX.id) return boxOp('notify', characteristic, function (char) { box[char === boxId(3) ? 'events' : 'imu'] = false; });
         if (id === PREM.id) { prem.notifying = false; return ok(); }
+        if (id === COSMO.id) { cosmo.notifying = false; clearInterval(cosmo.timer); return ok(); }
         if (id === PBRD.id) { pbrd.notifying = false; return ok(); }
         if (id === IAR.id) { iarStop(); return ok(); }
         if (id === NEO.id) neo.notifying = false; else if (id === LUM.id) lum.notifying = false; else if (id === PLB.id) plb.notifying = false; else if (id === NOVA.id) novaStop(); else clearInterval(notifyTimer); return ok(); },
