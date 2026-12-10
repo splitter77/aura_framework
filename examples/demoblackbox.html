@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Black Box</title>
+  <script src="../aurakit-i18n.js" data-default="fr" data-languages="fr,en"></script>
+  <script src="../aurakit-mock.js"></script>
+  <script src="../aurakit.js"></script>
+  <script src="../devices/aura-cosmo.js"></script>
+  <script src="../devices/aura-nova.js"></script>
+  <style>
+    :root { color-scheme: dark; }
+    html, body { margin: 0; height: 100%; background: #000; color: #eee; font: 16px -apple-system, system-ui, sans-serif;
+      -webkit-user-select: none; user-select: none; overflow: hidden; }
+    body { display: flex; flex-direction: column;
+      padding: max(12px, env(safe-area-inset-top)) 16px max(12px, env(safe-area-inset-bottom)); box-sizing: border-box; }
+
+    header { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; color: #8e8e93; }
+    .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #3a3a3c; margin-right: 6px; vertical-align: 1px; }
+    .dot.busy { background: #ff9f0a; animation: blink 1s infinite; }
+    .dot.on { background: #30d158; }
+    @keyframes blink { 50% { opacity: .3; } }
+    nav.lang button { background: none; border: 0; color: #636366; padding: 2px 5px; font-size: 13px; }
+    nav.lang button[aria-current="true"] { color: #eee; font-weight: 600; }
+
+    main { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 0; }
+    .view { display: none; width: 100%; flex: 1; flex-direction: column; align-items: center; justify-content: center; min-height: 0; }
+    .view.on { display: flex; }
+
+    /* Searching: a slow pulse, nothing else. */
+    .pulse { width: 120px; height: 120px; border-radius: 50%; border: 2px solid #1c1c1e; position: relative; }
+    .pulse::before, .pulse::after { content: ''; position: absolute; inset: -2px; border-radius: 50%; border: 2px solid #3a3a3c;
+      animation: ring 2.4s ease-out infinite; }
+    .pulse::after { animation-delay: 1.2s; }
+    @keyframes ring { from { transform: scale(.6); opacity: 1; } to { transform: scale(1.6); opacity: 0; } }
+    .msg { margin-top: 28px; text-align: center; color: #8e8e93; font-size: 15px; line-height: 1.5; max-width: 320px; }
+    .msg b { color: #eee; font-weight: 600; }
+    .err { color: #ff9f99; }
+
+    /* COSMOS remote: the drawing of the real one, keys light up. */
+    .big { font: 700 110px/1 -apple-system, system-ui, sans-serif; color: #2c2c2e; min-height: 110px; transition: color .4s; }
+    .big.hit { color: #30d158; transition: none; }
+    .entry { font: 600 30px/1.2 ui-monospace, Menlo, monospace; letter-spacing: 4px; min-height: 40px; margin: 6px 0 16px; color: #eee; }
+    .remote { width: 170px; padding: 16px 14px 12px; border-radius: 16px;
+      background: linear-gradient(165deg, #f7d2b3, #ebbb98); box-shadow: 0 10px 26px rgba(255,255,255,.04), inset 0 1px 0 rgba(255,255,255,.55), inset 0 -2px 0 rgba(150,90,50,.25); }
+    .pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px 6px; }
+    .key { display: grid; place-items: center; height: 46px; }
+    .key svg { width: 34px; height: 34px; overflow: visible; transition: transform .3s, filter .3s;
+      filter: drop-shadow(0 2px 0 rgba(140,80,45,.45)) drop-shadow(0 0 1px rgba(140,80,45,.7)); }
+    .key svg * { fill: #f9f7f4; stroke: #f9f7f4; stroke-width: 4; stroke-linejoin: round; transition: fill .3s, stroke .3s; }
+    .key.bar { grid-column: 1 / -1; height: 36px; }
+    .key.bar svg { width: 46px; height: 26px; }
+    .key.hit svg { transform: translateY(2px) scale(.9); filter: drop-shadow(0 0 7px rgba(48,209,88,.95)); transition: none; }
+    .key.hit svg * { fill: #30d158; stroke: #30d158; transition: none; }
+
+    /* Nova pen: the ink, white on black. */
+    #ink { width: 100%; flex: 1; min-height: 0; display: block; touch-action: none; }
+    .ink-bar { display: flex; gap: 8px; align-items: center; justify-content: space-between; width: 100%; color: #636366; font-size: 13px; padding-top: 6px; }
+
+    footer { display: flex; justify-content: center; gap: 8px; padding-top: 10px; }
+    footer button { font: inherit; font-size: 14px; border: 0; border-radius: 18px; padding: 8px 16px; background: #1c1c1e; color: #8e8e93; }
+    footer button[hidden] { display: none; }
+  </style>
+</head>
+<body>
+  <header>
+    <span><i class="dot" id="dot"></i><span id="status">…</span></span>
+    <nav class="lang"><button data-set-lang="fr">FR</button><button data-set-lang="en">EN</button></nav>
+  </header>
+
+  <main>
+    <section class="view on" id="vSearch">
+      <div class="pulse"></div>
+      <p class="msg" id="searchMsg" data-en-html="Looking for the <b>COSMOS remote</b> or the <b>Nova pen</b>…<br>Turn one of them on.">Recherche de la <b>télécommande COSMOS</b> ou du <b>stylo Nova</b>…<br>Allumez l'un des deux.</p>
+    </section>
+
+    <section class="view" id="vCosmo">
+      <div class="big" id="big">·</div>
+      <div class="entry" id="entry"></div>
+      <div class="remote"><div class="pad" id="pad"></div></div>
+    </section>
+
+    <section class="view" id="vNova">
+      <canvas id="ink"></canvas>
+      <div class="ink-bar"><span id="novaInfo"></span><span id="novaHz"></span></div>
+    </section>
+  </main>
+
+  <footer>
+    <button id="clear" hidden data-en="Clear">Effacer</button>
+    <button id="switch" hidden data-en="Change device">Changer d'appareil</button>
+  </footer>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    if (typeof window.t !== 'function') window.t = (fr) => fr;
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+    // ?device=cosmo or ?device=nova looks for that one only (handy in the simulator, where both exist).
+    const only = new URLSearchParams(location.search).get('device');
+    const LOOK_COSMO = only !== 'nova', LOOK_NOVA = only !== 'cosmo';
+    const SLICE = 3;   // s per search turn: COSMOS (filtered on its service), then Nova (named scan)
+
+    let active = null;        // { kind: 'cosmo' | 'nova', dev }
+    let searching = false;
+    let searchRun = 0;
+
+    function setStatus(text, kind) {
+      $('status').textContent = text;
+      $('dot').className = 'dot' + (kind ? ' ' + kind : '');
+    }
+    function show(view) {
+      ['vSearch', 'vCosmo', 'vNova'].forEach((id) => $(id).classList.toggle('on', id === view));
+      $('switch').hidden = view === 'vSearch';
+      $('clear').hidden = view === 'vSearch';
+    }
+    function searchMessage(html) { $('searchMsg').innerHTML = html; }
+
+    // ---------------------------------------------------------------- search
+    /** COSMOS: its name is set by its owner, so only a scan filtered on its service finds it. */
+    async function findCosmo() {
+      try { return await AuraKit.ble.find({ services: [AuraCosmo.UUID.SERVICE], timeout: SLICE }); }
+      catch (e) { if (/permission|denied|turned off|not allowed/i.test(e.message)) throw e; return null; }
+    }
+    /** Nova: it does not advertise its service, so an unfiltered scan matched on its name. */
+    async function findNova() {
+      let hit = null;
+      const hints = AuraNova.NAME_HINTS.map((h) => h.toUpperCase());
+      const stop = await AuraKit.ble.scan({ services: [] }, (d) => {
+        const n = String(d.name || '').toUpperCase();
+        if (!hit && n && hints.some((h) => n.includes(h))) hit = d;
+      });
+      for (let i = 0; i < SLICE * 10 && !hit; i++) await sleep(100);
+      await stop();
+      return hit;
+    }
+
+    async function search() {
+      if (searching) return;
+      searching = true;
+      const run = ++searchRun;
+      show('vSearch');
+      searchMessage(t('Recherche de la <b>télécommande COSMOS</b> ou du <b>stylo Nova</b>…<br>Allumez l\'un des deux.',
+        'Looking for the <b>COSMOS remote</b> or the <b>Nova pen</b>…<br>Turn one of them on.'));
+      setStatus(t('recherche…', 'searching…'), 'busy');
+      try {
+        while (run === searchRun) {
+          if (LOOK_COSMO) {
+            const d = await findCosmo();
+            if (run !== searchRun) return;
+            if (d) { await startCosmo(d); return; }
+          }
+          if (LOOK_NOVA) {
+            const d = await findNova();
+            if (run !== searchRun) return;
+            if (d) { await startNova(d); return; }
+          }
+        }
+      } catch (e) {
+        setStatus(t('erreur', 'error'), '');
+        searchMessage('<span class="err"></span>');
+        $('searchMsg').firstChild.textContent = e.message;
+        setTimeout(() => { searching = false; search(); }, 4000);
+        return;
+      } finally { if (run === searchRun) searching = false; }
+    }
+
+    async function stopActive() {
+      const a = active;
+      active = null;
+      if (a) await a.dev.disconnect().catch(() => {});
+    }
+    async function lost(kind) {
+      if (!active || active.kind !== kind) return;
+      await stopActive();
+      search();
+    }
+
+    // ---------------------------------------------------------------- COSMOS remote
+    const SHAPES = {
+      circle: '<circle cx="20" cy="20" r="16"/>',
+      up: '<polygon points="20,5 36,34 4,34"/>', down: '<polygon points="4,7 36,7 20,36"/>',
+      left: '<polygon points="5,20 34,4 34,36"/>', right: '<polygon points="35,20 6,4 6,36"/>',
+      bar: '<rect x="3" y="3" width="46" height="24" rx="2"/>',
+    };
+    // Same as on the real remote: row by row from the top left (0 1 2 / 3 4 5 / 6 7 8 / A 9 B), then the bar.
+    const LAYOUT = [['circle', '0'], ['up', '1'], ['circle', '2'], ['left', '3'], ['circle', '4'], ['right', '5'],
+      ['circle', '6'], ['down', '7'], ['circle', '8'], ['left', 'A'], ['circle', '9'], ['right', 'B'], ['bar', '?']];
+    const keyEls = {};
+    LAYOUT.forEach(([shape, k]) => {
+      const el = document.createElement('div');
+      el.className = 'key' + (shape === 'bar' ? ' bar' : '');
+      el.innerHTML = '<svg viewBox="0 0 ' + (shape === 'bar' ? '52 30' : '40 40') + '">' + SHAPES[shape] + '</svg>';
+      // In the simulator, tapping the drawing presses the fake remote.
+      el.onclick = () => {
+        const b = [...document.querySelectorAll('#aura-mock-cosmo [data-keys] button')].find((x) => x.textContent === k);
+        if (b) b.click();
+      };
+      keyEls[k] = el;
+      $('pad').appendChild(el);
+    });
+    function flash(el, cls, ms) {
+      el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls);
+      clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove(cls), ms);
+    }
+
+    let entry = '';
+    function showEntry() { $('entry').textContent = entry; }
+
+    async function startCosmo(found) {
+      setStatus(t('connexion à la télécommande…', 'connecting to the remote…'), 'busy');
+      const remote = new AuraCosmo({ device: found });
+      active = { kind: 'cosmo', dev: remote };
+      remote.on('state', (s) => {
+        if (!active || active.dev !== remote) return;
+        if (s === 'capturing') setStatus(t('télécommande prête', 'remote ready') + ' · ' + remote.name, 'on');
+        else if (s === 'connected') setStatus(t('télécommande connectée · capture coupée', 'remote connected · capture off'), 'busy');
+        else if (s === 'reconnecting') setStatus(t('reconnexion…', 'reconnecting…'), 'busy');
+        else if (s === 'idle') lost('cosmo');
+      });
+      remote.on('button', ({ button }) => {
+        flash(keyEls[button], 'hit', 180);
+        $('big').textContent = button; flash($('big'), 'hit', 250);
+        if (button === 'A') entry = entry.slice(0, -1);
+        else if (button === 'B') { if (entry) AuraKit.haptics.success(); entry = ''; }
+        else entry += button;
+        showEntry();
+        AuraKit.haptics.tap();
+      });
+      remote.on('otherKey', () => { flash(keyEls['?'], 'hit', 180); $('big').textContent = '▭'; flash($('big'), 'hit', 250); });
+      entry = ''; showEntry(); $('big').textContent = '·';
+      show('vCosmo');
+      try { await remote.connect(); }
+      catch (e) { if (active && active.dev === remote) { active = null; } searching = false; search(); }
+    }
+
+    // ---------------------------------------------------------------- Nova pen
+    let redrawQueued = false;
+    function redraw() {
+      if (redrawQueued) return;
+      redrawQueued = true;
+      requestAnimationFrame(() => { redrawQueued = false; if (active && active.kind === 'nova') active.dev.draw($('ink'), { color: '#fff', lineWidth: 3 }); });
+    }
+
+    async function startNova(found) {
+      setStatus(t('connexion au stylo…', 'connecting to the pen…'), 'busy');
+      const pen = new AuraNova({ lang: AuraI18n.lang });
+      pen.id = found.id;                  // found by our own scan: connect() skips its search
+      pen.name = found.name || 'Nova';
+      active = { kind: 'nova', dev: pen };
+      pen.on('status', ({ state }) => {
+        if (!active || active.dev !== pen) return;
+        if (state === 'connected') setStatus(t('stylo prêt', 'pen ready') + ' · ' + pen.name, 'on');
+        else if (state === 'reconnecting') setStatus(t('reconnexion…', 'reconnecting…'), 'busy');
+      });
+      pen.on('disconnect', ({ manual }) => { if (!manual) lost('nova'); });
+      pen.on('change', redraw);
+      pen.on('page', () => { $('novaInfo').textContent = t('nouvelle feuille', 'new sheet'); });
+      pen.on('stats', ({ hz }) => { $('novaHz').textContent = hz ? hz + ' Hz' : ''; });
+      $('novaInfo').textContent = t('Écrivez avec le stylo', 'Write with the pen');
+      show('vNova');
+      redraw();
+      try { await pen.connect(); }
+      catch (e) { if (active && active.dev === pen) active = null; searching = false; search(); }
+    }
+    window.addEventListener('resize', redraw);
+
+    // ---------------------------------------------------------------- buttons
+    $('switch').onclick = async () => { await stopActive(); searching = false; search(); };
+    $('clear').onclick = () => {
+      if (!active) return;
+      if (active.kind === 'cosmo') { entry = ''; showEntry(); $('big').textContent = '·'; }
+      else { active.dev.clear ? active.dev.clear() : (active.dev.strokes = []); redraw(); }
+    };
+    // Leaving the page: hand the remote's keypad back (capture off) if we can.
+    window.addEventListener('pagehide', () => { if (active) active.dev.disconnect(); });
+
+    // ---------------------------------------------------------------- start by itself
+    AuraKit.ready().then((env) => {
+      if (!env.available) {
+        setStatus(t('indisponible', 'unavailable'), '');
+        searchMessage('<span class="err"></span>');
+        $('searchMsg').firstChild.textContent = t('Ouvrez cette page dans Aura (HTTPS, domaine en favori), ou ajoutez ?mock=host pour le simulateur.',
+          'Open this page in Aura (HTTPS, bookmarked domain), or add ?mock=host for the simulator.');
+        return;
+      }
+      search();
+    });
+  </script>
+</body>
+</html>

@@ -13,6 +13,7 @@
  *
  * Events: state (name), button ({ button, raw, ts, gap }), bounce ({ button, ts, dt }),
  * capture (bool, as confirmed by the remote), status (snapshot), reassert,
+ * otherKey ({ raw, ts, frame }: a key frame outside 0–9 / backspace / enter, e.g. the bar at the bottom),
  * tx ({ id, op, json }), rx ({ text, frame }), ack, remoteError, foreign, unreadable, log (text).
  */
 (function (global) {
@@ -37,6 +38,7 @@
         keepCapture: true,       // section 5 step 8: re-assert when a status frame says off
         debounceMs: 80,          // section 3: A/B de-bounce
         ackTimeout: 3000,        // ms
+        device: null,            // { id, name } found beforehand (e.g. AuraKit.ble.find): connect() skips the scan
       }, options);
       this.state = 'idle';       // idle | scanning | connecting | connected | capturing | reconnecting
       this.device = null;
@@ -63,12 +65,14 @@
     // ------------------------------------------------------------ link
     async connect() {
       if (this.device) return this;
-      this._setState('scanning');
-      this._log('Scanning for service ' + SERVICE);
-      let found;
-      try {
-        found = await AuraKit.ble.find({ services: [SERVICE], timeout: this.options.timeout });
-      } catch (e) { this._setState('idle'); throw e; }
+      let found = this.options.device || null;    // { id, name }: already found by the page, no scan
+      if (!found) {
+        this._setState('scanning');
+        this._log('Scanning for service ' + SERVICE);
+        try {
+          found = await AuraKit.ble.find({ services: [SERVICE], timeout: this.options.timeout });
+        } catch (e) { this._setState('idle'); throw e; }
+      }
       this._log('Found: ' + (found.name || found.id) + (found.rssi != null ? ' (' + found.rssi + ' dBm)' : ''));
       this._setState('connecting');
       let dev;
@@ -252,7 +256,7 @@
       const ts = Number(f.ts) >>> 0;
       if (!this.wantsCapture) { this._log('Button ignored (capture not wanted): ' + raw); return; }
       const button = AB[raw] || (/^[0-9]$/.test(raw) ? raw : null);
-      if (!button) { this._log('Unknown key: ' + raw); return; }
+      if (!button) { this._log('Unknown key: ' + raw); this.emit('otherKey', { raw, ts, frame: f }); return; }
       if (button === 'A' || button === 'B') {
         const dt = (ts - this._lastABTs) >>> 0;
         if (this._lastAB === button && dt < this.options.debounceMs) { this.emit('bounce', { button, ts, dt }); return; }
