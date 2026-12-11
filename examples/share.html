@@ -23,7 +23,7 @@
   <a class="ak-back" href="./" data-en="‹ Examples">‹ Exemples</a>
   <h1 data-en="Share and photos">Partage et photos</h1>
   <div class="ak-card"><span class="ak-muted" data-en="Running in:">Ouvert dans :</span> <b data-aura-env>…</b></div>
-  <p class="ak-muted" data-en="Take or pick a photo, add a caption, then share it or save it to Photos. In the App Clip, iOS may not offer Save Image: this page tells you what happened.">Prenez ou choisissez une photo, ajoutez une légende, puis partagez-la ou enregistrez-la dans Photos. Dans l'App Clip, iOS peut ne pas proposer « Enregistrer l'image » : la page vous dit ce qui s'est passé.</p>
+  <p class="ak-muted" data-en="Take or pick a photo, add a caption, then share it or save it to Photos. Aura Browser saves it straight away; in the App Clip, iOS may not offer Save Image: this page tells you what happened.">Prenez ou choisissez une photo, ajoutez une légende, puis partagez-la ou enregistrez-la dans Photos. Aura Browser l'enregistre directement ; dans l'App Clip, iOS peut ne pas proposer « Enregistrer l'image » : la page vous dit ce qui s'est passé.</p>
 
   <h2 data-en="Photo">Photo</h2>
   <div class="ak-card">
@@ -52,7 +52,7 @@
       <button class="ak-btn" id="shareLink" data-en="🔗 A link">🔗 Un lien</button>
       <button class="ak-btn" id="shareFile" data-en="📄 A file">📄 Un fichier</button>
     </div>
-    <p class="ak-muted" data-en="“Save to Photos” shares the photo alone: choose Save Image in the sheet.">« Dans Photos » partage la photo seule : choisissez « Enregistrer l'image » dans le menu.</p>
+    <p class="ak-muted" data-en="“Save to Photos” saves the photo straight away in Aura Browser (AuraKit.savePhoto). In the App Clip it opens the share sheet: choose Save Image.">« Dans Photos » enregistre la photo directement dans Aura Browser (AuraKit.savePhoto). Dans l'App Clip, il ouvre le menu de partage : choisissez « Enregistrer l'image ».</p>
   </div>
 
   <h2 data-en="Result">Résultat</h2>
@@ -135,9 +135,10 @@
     // Shows what iOS reports, in plain words, then the raw result.
     function show(r) {
       let msg;
-      if (r.savedToPhotos) { msg = t('✅ Enregistrée dans Photos', '✅ Saved to Photos'); AuraKit.haptics.success(); }
+      if (r.savedToPhotos || r.saved) { msg = t('✅ Enregistrée dans Photos', '✅ Saved to Photos'); AuraKit.haptics.success(); }
       else if (r.error) { msg = '⚠️ ' + r.error; AuraKit.haptics.error(); }
       else if (r.completed) msg = t('✅ Partagé', '✅ Shared') + (r.activity ? ' · ' + r.activity.split('.').pop() : '');
+      else if (r.method === 'share') msg = t('Menu fermé sans enregistrer', 'Sheet closed without saving');
       else msg = t('Menu fermé sans partager', 'Sheet closed without sharing');
       AuraUI.toast(msg);
       $('result').textContent = msg + '\n\n' + JSON.stringify(r, null, 2);
@@ -149,7 +150,11 @@
     const needPhoto = () => { if (!photo) { AuraUI.toast(t('Prenez ou choisissez une photo d\'abord', 'Take or pick a photo first')); return true; } return false; };
 
     $('shareImage').onclick = () => { if (!needPhoto()) run({ image: canvas, text: $('caption').value.trim() || t('Photo partagée avec AuraKit', 'Photo shared with AuraKit') }); };
-    $('save').onclick = () => { if (!needPhoto()) run({ image: canvas }); };
+    $('save').onclick = async () => {
+      if (needPhoto()) return;
+      try { show(await AuraKit.savePhoto(canvas, { name: 'aurakit-photo.png' })); }
+      catch (e) { $('result').textContent = '⚠️ ' + e.message; AuraUI.toast(e.message); }
+    };
     $('shareLink').onclick = () => run({ text: t('Regarde cette page', 'Look at this page'), url: location.href.split('?')[0] });
     $('shareFile').onclick = () => run({
       files: [{ data: new Blob([t('Note créée par AuraKit le ', 'Note created by AuraKit on ') + new Date().toLocaleString() + '\n'], { type: 'text/plain' }), name: 'aurakit-note.txt' }],
