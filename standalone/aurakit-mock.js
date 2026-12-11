@@ -980,7 +980,7 @@
     version: 1,
     capabilities: function () {
       return ok({ version: 1, appClip: appClip, haptics: true, customHaptics: true, bluetooth: true, peer: true, proximity: true, deviceInfo: true,
-        statusBar: true, orientationLock: true, systemGestures: true, volumeButtons: true, glass: true, liquidGlass: false, contacts: true, keyboard: true, flic: true, torch: true, share: true, quit: true });
+        statusBar: true, orientationLock: true, systemGestures: true, volumeButtons: true, glass: true, liquidGlass: false, contacts: true, keyboard: true, flic: true, torch: true, share: true, savePhoto: !appClip, quit: true });
     },
     deviceInfo: function () {
       var dark = !!(window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches);
@@ -1105,6 +1105,20 @@
       var hasImage = files.some(function (f) { return /^image\//.test(f.type); });
       var save = hasImage && confirm('[Aura mock] Share sheet\n\nOK = Save Image (Photos)\nCancel = close the sheet');
       return ok({ completed: hasImage ? save : true, activity: save ? 'com.apple.UIKit.activity.SaveToCameraRoll' : null, savedToPhotos: save, images: files.filter(function (f) { return /^image\//.test(f.type); }).length });
+    },
+    // Aura Browser only, like the native bridge: no share sheet, the image goes straight to Photos.
+    photos: {
+      save: function (o) {
+        o = o || {};
+        if (appClip) return Promise.reject(new Error('Aura: photos.save is not available in the App Clip (use Aura.share and Save Image).'));
+        var raw = String(o.data || '');
+        var m = /^data:([^;,]*)[^,]*,/.exec(raw);
+        var type = String(o.type || (m && m[1]) || '');
+        var data = m ? raw.slice(m[0].length) : raw;
+        if (!data) return Promise.reject(new Error('Aura: photos.save needs base64 image data.'));
+        log('photos.save', (o.name || 'image') + ' (' + type + ', ' + Math.round(data.length * 0.75 / 1024) + ' KB)');
+        return ok({ saved: true, type: /^video\//.test(type) ? 'video' : 'image', id: 'mock-' + Date.now() });
+      },
     },
     torch: (function () {
       var level = 0;

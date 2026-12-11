@@ -16,6 +16,7 @@
  *   AuraKit.experimental.glass   EXPERIMENTAL native Liquid Glass buttons over HTML elements
  *   AuraKit.camera        camera, torch, snapshots
  *   AuraKit.share         iOS share sheet: text, link, images (Save Image → Photos), files
+ *   AuraKit.savePhoto()   saves an image straight to Photos (Aura Browser; share sheet in the App Clip)
  *   AuraKit.contact       contact card (virtual business card), ready to save
  *   AuraKit.device()      device identifiers
  *   AuraKit.registerDevice()  records the phone that opened the App Clip in devices_appcliped/ on the server
@@ -74,7 +75,7 @@
     'bluetooth.state', 'bluetooth.requestDevice', 'bluetooth.scan', 'bluetooth.stopScan', 'bluetooth.connect',
     'bluetooth.disconnect', 'bluetooth.read', 'bluetooth.write', 'bluetooth.startNotifications', 'bluetooth.stopNotifications',
     'flic.start', 'flic.state', 'flic.pair', 'flic.cancelPairing', 'flic.arm', 'flic.mode', 'flic.connect', 'flic.disconnect', 'flic.forget',
-    'torch.set', 'torch.get', 'share'];
+    'torch.set', 'torch.get', 'share', 'photos.save'];
 
   function callNative(path, args) {
     var A = native();
@@ -1248,6 +1249,28 @@
     }
   }
 
+  /**
+   * Saves an image (or a video) straight to Photos, with no share sheet. item: data URL, URL, Blob / File,
+   * <canvas>, <img> or { data, type, name }. options: { name, fallback = true }.
+   * Aura Browser saves it at once (iOS asks once for permission to add photos). Where that is not offered
+   * (App Clip, older Aura, plain browser), it opens the share sheet instead, unless fallback is false.
+   * Resolves to { saved, method: 'photos' | 'share', id }: saved is false if the share sheet was closed
+   * without Save Image (outside Aura, saved stays false: the Web Share API does not say what was chosen).
+   */
+  async function savePhoto(item, options) {
+    var o = options || {};
+    var name = o.name || (item && item.name ? String(item.name) : null);
+    var blob = await toBlob(item);
+    var e = await ready();
+    if (e.available && e.caps && e.caps.savePhoto) {
+      var r = await call('photos.save', { data: await blobBase64(blob), type: blob.type || '', name: fileName(blob.type, 0, name) });
+      return { saved: !!(r && r.saved), method: 'photos', id: (r && r.id) || null };
+    }
+    if (o.fallback === false) throw new Error('Saving to Photos is not available here' + (e.appClip ? ' (App Clip).' : '.'));
+    var s = await share({ files: [{ data: blob, type: blob.type, name: fileName(blob.type, 0, name) }] });
+    return { saved: !!s.savedToPhotos, method: 'share', id: null };
+  }
+
   // ------------------------------------------------------------------ Bluetooth LE
   // '0000180d-0000-1000-8000-00805f9b34fb', '180d' and '180D' all become '180D'.
   function shortUUID(u) {
@@ -1985,6 +2008,7 @@
     experimental: { glass: glass },
     camera: camera,
     share: share,
+    savePhoto: savePhoto,
     contact: contact,
     ble: ble,
     flic: flic,
