@@ -17,6 +17,7 @@
  *   AuraKit.camera        camera, torch, snapshots
  *   AuraKit.share         iOS share sheet: text, link, images (Save Image → Photos), files
  *   AuraKit.savePhoto()   saves an image straight to Photos (Aura Browser; share sheet in the App Clip)
+ *   AuraKit.keepScreenAwake()  keeps the screen on while the page is on screen
  *   AuraKit.contact       contact card (virtual business card), ready to save
  *   AuraKit.device()      device identifiers
  *   AuraKit.registerDevice()  records the phone that opened the App Clip in devices_appcliped/ on the server
@@ -1271,6 +1272,51 @@
     return { saved: !!s.savedToPhotos, method: 'share', id: null };
   }
 
+  // ------------------------------------------------------------------ Screen awake
+  // Screen Wake Lock API, nothing native: iOS drops the lock whenever the page leaves the screen,
+  // so it is asked for again when the page comes back, and at the next tap if a request was refused.
+  var awake = { wanted: false, lock: null, listening: false };
+
+  function awakeState() {
+    return { active: !!(awake.lock && !awake.lock.released), wanted: awake.wanted, supported: !!(navigator.wakeLock && navigator.wakeLock.request) };
+  }
+
+  async function requestAwake() {
+    if (!awake.wanted || (awake.lock && !awake.lock.released) || document.visibilityState !== 'visible') return;
+    try {
+      var lock = await navigator.wakeLock.request('screen');
+      if (!awake.wanted) { quiet(lock.release()); return; }
+      awake.lock = lock;
+    } catch (err) {
+      awake.lock = null;   // usually: no tap yet, or a frame without allow="screen-wake-lock"; the next tap retries
+    }
+  }
+
+  function onAwakeEvent() { requestAwake(); }
+
+  /**
+   * Keeps the screen on while the page is on screen. keepScreenAwake(false) lets it sleep again.
+   * Resolves to { active, wanted, supported }. If active is false, call it again from a tap.
+   */
+  async function keepScreenAwake(on) {
+    awake.wanted = on !== false;
+    var supported = !!(navigator.wakeLock && navigator.wakeLock.request);
+    if (!awake.wanted) {
+      var lock = awake.lock;
+      awake.lock = null;
+      if (lock && !lock.released) await quiet(lock.release());
+      return awakeState();
+    }
+    if (!supported) return awakeState();
+    if (!awake.listening) {
+      awake.listening = true;
+      document.addEventListener('visibilitychange', onAwakeEvent);
+      document.addEventListener('pointerdown', onAwakeEvent, true);
+    }
+    await requestAwake();
+    return awakeState();
+  }
+
   // ------------------------------------------------------------------ Bluetooth LE
   // '0000180d-0000-1000-8000-00805f9b34fb', '180d' and '180D' all become '180D'.
   function shortUUID(u) {
@@ -2009,6 +2055,8 @@
     camera: camera,
     share: share,
     savePhoto: savePhoto,
+    /** Keeps the screen on while the page is on screen (Screen Wake Lock API); false lets it sleep. */
+    keepScreenAwake: keepScreenAwake,
     contact: contact,
     ble: ble,
     flic: flic,

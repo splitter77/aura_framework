@@ -312,6 +312,18 @@ Notes:
 - Watching activates the app's audio session in a mode that does not stop music from other apps.
 - In the **App Clip**, Apple does not give App Clips the framework Aura uses to hide the indicator and keep the volume (Media Player): presses are still detected, but the iOS volume indicator may appear and the volume may move, and once the volume reaches the maximum (or zero) that button is no longer detected. Test it on your device.
 
+### Keep the screen on: `AuraKit.keepScreenAwake()`
+
+```js
+startButton.onclick = async () => {
+  const { active } = await AuraKit.keepScreenAwake();   // AuraKit.keepScreenAwake(false) lets it sleep again
+};
+```
+
+Stops the iPhone from dimming and locking while the page is on screen. It uses the web's Screen Wake Lock API (iOS 16.4 and later), so it needs nothing from Aura Browser or the App Clip and works in any browser that supports it.
+
+Resolves to `{ active, wanted, supported }`. iOS releases the lock whenever the page leaves the screen; AuraKit asks for it again when the page comes back. If a request is refused (some browsers want a tap first), AuraKit retries at the next tap anywhere on the page, so calling it from a button is the safest. A page inside a cross-origin iframe needs `allow="screen-wake-lock"` on the `<iframe>`.
+
 ### Swipes from the screen edges: `AuraKit.systemGestures`
 
 A swipe from an edge of the screen normally goes to iOS: the Home screen from the bottom, Control Center and the notifications from the top. On a **deferred** edge, the first swipe goes to the page instead, as ordinary touch events, and only a second swipe right after does what it normally does. iOS never lets a page block these gestures completely.
@@ -560,7 +572,7 @@ Safety built in:
 - Presses queued while a button was out of range are never delivered, and a press older than 1.5 s is dropped.
 - `gestures` and `immediate` are exclusive, so one press never triggers two actions. Do not route the same action from `on('press')` and from `single`.
 - Pairings are kept by the app (Aura Browser and the App Clip each keep their own). In the App Clip, iOS may delete them when it removes the App Clip's data.
-- The phone must stay awake with the page on screen: a page in the background does not run.
+- The phone must stay awake with the page on screen: a page in the background does not run. `AuraKit.keepScreenAwake()` keeps the screen on.
 
 ## 12. Contact cards and links to other apps: `AuraKit.contact`
 
