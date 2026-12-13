@@ -975,12 +975,143 @@
     document.body.appendChild(box);
   };
 
+  // ---------------------------------------------------------------- photo library (read), key N = new photo
+  // A fake library drawn on demand. ?photos=limited | denied | notDetermined sets the authorization
+  // (default: notDetermined until requestAccess(), then authorized; the answer is kept in localStorage).
+  var photoLib = (function () {
+    var KEY = 'aurakit.mock.photos';
+    var forced = params.get('photos');
+    var status = forced || localStorage.getItem(KEY) || 'notDetermined';
+    var COLORS = ['#c0392b', '#2980b9', '#27ae60', '#8e44ad', '#d35400', '#16a085', '#f39c12', '#2c3e50', '#e84393', '#00b894'];
+    var DAY = 86400000;
+    var assets = [];
+    var now = Date.now();
+    for (var i = 0; i < 120; i++) {
+      var video = i % 17 === 5;
+      var land = i % 6 === 0;
+      assets.push({ id: 'MOCK-PH-' + (1000 + i) + '/L0/001', type: video ? 'video' : 'image', subtype: i % 11 === 3 ? ['screenshot'] : [],
+        date: now - (120 - i) * 5.3 * DAY - (i * 3571000 % DAY), width: land ? 4032 : 3024, height: land ? 3024 : 4032,
+        duration: video ? 4 + (i % 9) : 0, favorite: i % 13 === 0, n: i + 1 });
+    }
+    assets.forEach(function (a) { a.modified = a.date; });
+    var granted = function () { return status === 'authorized' || status === 'limited'; };
+    var visible = function () { return status === 'limited' ? assets.filter(function (a) { return a.n % 4 === 0; }) : assets; };
+    var find = function (id) { return visible().filter(function (a) { return a.id === id; })[0]; };
+    var noAccess = function () { return fail('Aura: no access to the photo library (' + status + ').'); };
+    var paint = function (a, w, h) {
+      var c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h));
+      var g = c.getContext('2d');
+      var grad = g.createLinearGradient(0, 0, c.width, c.height);
+      grad.addColorStop(0, COLORS[a.n % COLORS.length]); grad.addColorStop(1, COLORS[(a.n * 7 + 3) % COLORS.length]);
+      g.fillStyle = grad; g.fillRect(0, 0, c.width, c.height);
+      g.fillStyle = 'rgba(255,255,255,.9)'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.font = 'bold ' + Math.round(Math.min(c.width, c.height) * 0.32) + 'px sans-serif';
+      g.fillText(String(a.n), c.width / 2, c.height / 2);
+      g.font = Math.round(Math.min(c.width, c.height) * 0.06) + 'px sans-serif';
+      g.fillText(new Date(a.date).toLocaleDateString(), c.width / 2, c.height * 0.8);
+      if (a.type === 'video') { g.font = Math.round(Math.min(c.width, c.height) * 0.1) + 'px sans-serif'; g.fillText('▶', c.width / 2, c.height * 0.22); }
+      return c;
+    };
+    var jpeg = function (c, q) {
+      var url = c.toDataURL('image/jpeg', q || 0.8);
+      return { data: url.slice(url.indexOf(',') + 1), type: 'image/jpeg', width: c.width, height: c.height };
+    };
+    var fit = function (a, size, cover) {
+      var s = cover ? size / Math.min(a.width, a.height) : (size ? Math.min(1, size / Math.max(a.width, a.height)) : 1);
+      return { w: a.width * s, h: a.height * s };
+    };
+    window.addEventListener('keydown', function (e) {
+      if ((e.key !== 'n' && e.key !== 'N') || /input|textarea/i.test((e.target && e.target.tagName) || '')) return;
+      var n = assets.length + 1;
+      var a = { id: 'MOCK-PH-' + (1000 + n) + '/L0/001', type: 'image', subtype: [], date: Date.now(), modified: Date.now(),
+        width: 3024, height: 4032, duration: 0, favorite: false, n: n };
+      if (status === 'limited') a.n = Math.ceil(n / 4) * 4;
+      assets.push(a);
+      log('photos: new photo #' + a.n + ' taken');
+      emit('photos.change', { inserted: [a.id], removed: [], changed: [] });
+    });
+    return {
+      authorization: function () { return ok({ status: status }); },
+      requestAccess: function () {
+        if (status === 'notDetermined') {
+          status = 'authorized';
+          localStorage.setItem(KEY, status);
+          log('photos: access granted (add ?photos=limited or ?photos=denied to test the other answers)');
+          setTimeout(function () { emit('photos.change', { inserted: [], removed: [], changed: [] }); }, 10);
+        }
+        return ok({ status: status });
+      },
+      chooseMore: function () { log('photos: limited picker (nothing to choose in the simulator)'); return ok({ status: status }); },
+      list: function (o) {
+        if (!granted()) return noAccess();
+        o = o || {};
+        var all = visible().filter(function (a) {
+          if (o.media && o.media !== 'all' && a.type !== o.media) return false;
+          return o.since == null || a.modified > o.since;
+        }).slice().sort(function (x, y) { return o.sort === 'modified' ? x.modified - y.modified : x.date - y.date; });
+        var offset = Math.max(0, o.offset || 0), limit = Math.min(2000, Math.max(1, o.limit || 500));
+        var items = all.slice(offset, offset + limit).map(function (a) {
+          return { id: a.id, type: a.type, subtype: a.subtype, date: a.date, modified: a.modified, width: a.width, height: a.height,
+            duration: a.duration, favorite: a.favorite, name: o.names ? 'IMG_' + (1000 + a.n) + (a.type === 'video' ? '.MOV' : '.HEIC') : null };
+        });
+        return ok({ total: all.length, items: items });
+      },
+      thumbnail: function (id, o) {
+        if (!granted()) return noAccess();
+        var a = find(id);
+        if (!a) return fail('Aura: photo ' + id + ' not found.');
+        var s = fit(a, (o && o.size) || 360, true);
+        return ok(jpeg(paint(a, s.w, s.h), o && o.quality));
+      },
+      get: function (id, o) {
+        if (!granted()) return noAccess();
+        var a = find(id);
+        if (!a) return fail('Aura: photo ' + id + ' not found.');
+        var s = fit(a, o && o.maxSize != null ? o.maxSize : 2048, false);
+        if (!o || !o.maxSize) s = fit(a, 2048, false);          // the simulator never draws full 12 MP images
+        return ok(Object.assign(jpeg(paint(a, s.w, s.h), o && o.quality), { name: 'IMG_' + (1000 + a.n) + '.JPG' }));
+      },
+      video: function (id) {
+        if (!granted()) return noAccess();
+        var a = find(id);
+        if (!a || a.type !== 'video') return fail('Aura: video ' + id + ' not found.');
+        if (!window.MediaRecorder) return fail('Aura mock: MediaRecorder is needed to make a fake video.');
+        var c = paint(a, 360, 480), g = c.getContext('2d');
+        var stream = c.captureStream(30), rec = new MediaRecorder(stream), chunks = [];
+        var t0 = performance.now(), frame;
+        (function draw() {
+          var t = (performance.now() - t0) / 1000;
+          var base = paint(a, 360, 480);
+          g.drawImage(base, 0, 0);
+          g.fillStyle = '#fff'; g.beginPath(); g.arc(180 + Math.sin(t * 3) * 120, 400, 18, 0, 7); g.fill();
+          frame = requestAnimationFrame(draw);
+        })();
+        return new Promise(function (resolve) {
+          rec.ondataavailable = function (e) { if (e.data.size) chunks.push(e.data); };
+          rec.onstop = function () {
+            cancelAnimationFrame(frame);
+            var blob = new Blob(chunks, { type: rec.mimeType || 'video/webm' });
+            var r = new FileReader();
+            r.onload = function () {
+              var s = String(r.result);
+              resolve({ data: s.slice(s.indexOf(',') + 1), type: blob.type.split(';')[0], duration: 2, width: 360, height: 480 });
+            };
+            r.readAsDataURL(blob);
+          };
+          rec.start();
+          setTimeout(function () { rec.stop(); }, 2000);
+        });
+      },
+    };
+  })();
+
   var Aura = {
     __mock: true,
     version: 1,
     capabilities: function () {
       return ok({ version: 1, appClip: appClip, haptics: true, customHaptics: true, bluetooth: true, peer: true, proximity: true, deviceInfo: true,
-        statusBar: true, orientationLock: true, systemGestures: true, volumeButtons: true, glass: true, liquidGlass: false, contacts: true, keyboard: true, flic: true, torch: true, share: true, savePhoto: !appClip, quit: true });
+        statusBar: true, orientationLock: true, systemGestures: true, volumeButtons: true, glass: true, liquidGlass: false, contacts: true, keyboard: true, flic: true, torch: true, share: true, savePhoto: !appClip, photoLibrary: !appClip, quit: true });
     },
     deviceInfo: function () {
       var dark = !!(window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches);
@@ -1108,6 +1239,13 @@
     },
     // Aura Browser only, like the native bridge: no share sheet, the image goes straight to Photos.
     photos: {
+      authorization: function () { return appClip ? fail('Aura: the photo library is not available in the App Clip.') : photoLib.authorization(); },
+      requestAccess: function () { return appClip ? fail('Aura: the photo library is not available in the App Clip.') : photoLib.requestAccess(); },
+      chooseMore: function () { return photoLib.chooseMore(); },
+      list: function (o) { return photoLib.list(o); },
+      thumbnail: function (id, o) { return photoLib.thumbnail(id, o); },
+      get: function (id, o) { return photoLib.get(id, o); },
+      video: function (id, o) { return photoLib.video(id, o); },
       save: function (o) {
         o = o || {};
         if (appClip) return Promise.reject(new Error('Aura: photos.save is not available in the App Clip (use Aura.share and Save Image).'));

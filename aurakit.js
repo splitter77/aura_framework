@@ -17,6 +17,7 @@
  *   AuraKit.camera        camera, torch, snapshots
  *   AuraKit.share         iOS share sheet: text, link, images (Save Image → Photos), files
  *   AuraKit.savePhoto()   saves an image straight to Photos (Aura Browser; share sheet in the App Clip)
+ *   AuraKit.photos        reads the photo library: list, thumbnails, images, videos, changes (Aura Browser)
  *   AuraKit.keepScreenAwake()  keeps the screen on while the page is on screen
  *   AuraKit.contact       contact card (virtual business card), ready to save
  *   AuraKit.device()      device identifiers
@@ -58,7 +59,7 @@
   // Every native event, re-emitted here (works the same in iframes).
   var EVENTS = ['peer.connected', 'peer.message', 'peer.disconnected', 'bluetooth.discovered',
     'bluetooth.notification', 'bluetooth.state', 'bluetooth.disconnected', 'proximity', 'volumeButton', 'glass.tap',
-    'keyboard.show', 'keyboard.hide', 'keyboard.change', 'keyboard.toolbar.tap', 'flic.press', 'flic.state'];
+    'keyboard.show', 'keyboard.hide', 'keyboard.change', 'keyboard.toolbar.tap', 'flic.press', 'flic.state', 'photos.change'];
   var bus = new Emitter();
   var native = function () { return window.Aura || null; };
   (function subscribeNative() {
@@ -76,7 +77,8 @@
     'bluetooth.state', 'bluetooth.requestDevice', 'bluetooth.scan', 'bluetooth.stopScan', 'bluetooth.connect',
     'bluetooth.disconnect', 'bluetooth.read', 'bluetooth.write', 'bluetooth.startNotifications', 'bluetooth.stopNotifications',
     'flic.start', 'flic.state', 'flic.pair', 'flic.cancelPairing', 'flic.arm', 'flic.mode', 'flic.connect', 'flic.disconnect', 'flic.forget',
-    'torch.set', 'torch.get', 'share', 'photos.save'];
+    'torch.set', 'torch.get', 'share', 'photos.save',
+    'photos.authorization', 'photos.requestAccess', 'photos.chooseMore', 'photos.list', 'photos.thumbnail', 'photos.get', 'photos.video'];
 
   function callNative(path, args) {
     var A = native();
@@ -1272,6 +1274,119 @@
     return { saved: !!s.savedToPhotos, method: 'share', id: null };
   }
 
+  // ------------------------------------------------------------------ Photo library (read)
+  // Needs Aura.photos.list & co (capabilities().photoLibrary), see docs/PHOTO-LIBRARY.md. Aura Browser only.
+  function base64Blob(data, type) {
+    var raw = String(data || '');
+    var m = /^data:([^;,]*)[^,]*,/.exec(raw);
+    if (m) { type = type || m[1]; raw = raw.slice(m[0].length); }
+    var bin = atob(raw);
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new Blob([bytes], { type: type || '' });
+  }
+  // Native answer { data | url, type, … } → { blob, url, …rest }. With a url (aura-photo: scheme) nothing is copied.
+  async function mediaAnswer(r) {
+    if (!r) throw new Error('Aura: empty answer from the photo library.');
+    var out = Object.assign({}, r);
+    delete out.data;
+    if (r.url) { out.blob = null; return out; }
+    out.blob = base64Blob(r.data, r.type);
+    return out;
+  }
+  var photoQueue = { running: 0, max: 4, waiting: [] };
+  function throttled(fn) {
+    return new Promise(function (resolve, reject) {
+      var run = function () {
+        photoQueue.running++;
+        fn().then(resolve, reject).then(function () {
+          photoQueue.running--;
+          var next = photoQueue.waiting.shift();
+          if (next) next();
+        });
+      };
+      if (photoQueue.running < photoQueue.max) run(); else photoQueue.waiting.push(run);
+    });
+  }
+  async function needLibrary() {
+    var e = await ready();
+    if (!(e.available && e.caps && e.caps.photoLibrary)) {
+      throw new Error('Reading the photo library is not available here' + (e.appClip ? ' (App Clip).' : '.'));
+    }
+  }
+
+  var photos = {
+    /** true when this Aura can read the photo library (after AuraKit.ready()). */
+    get supported() { return !!(env && env.available && env.caps && env.caps.photoLibrary); },
+    /** 'notDetermined' | 'authorized' | 'limited' | 'denied' | 'restricted' | 'unavailable'. Never prompts. */
+    status: async function () {
+      var e = await ready();
+      if (!(e.available && e.caps && e.caps.photoLibrary)) return 'unavailable';
+      var r = await call('photos.authorization');
+      return (r && r.status) || 'notDetermined';
+    },
+    /** Shows the iOS prompt if needed (call it from a tap). Resolves to the status. */
+    requestAccess: async function () {
+      await needLibrary();
+      var r = await call('photos.requestAccess');
+      return (r && r.status) || 'denied';
+    },
+    /** With 'limited' access: iOS picker to change which photos the page may see. Resolves to the status. */
+    chooseMore: async function () {
+      await needLibrary();
+      var r = await call('photos.chooseMore');
+      return (r && r.status) || null;
+    },
+    /** true when the status lets the page read photos ('authorized' or 'limited'). */
+    granted: function (status) { return status === 'authorized' || status === 'limited'; },
+    /**
+     * Lists the library, oldest first: [{ id, type, subtype, date, modified, width, height, duration, favorite }].
+     * options: { media: 'all' | 'image' | 'video', since (ms), sort, limit (all when missing), pageSize = 1000,
+     * onPage(items, total) }.
+     */
+    list: async function (options) {
+      await needLibrary();
+      var o = options || {};
+      var pageSize = Math.min(2000, o.pageSize || 1000);
+      var want = o.limit || Infinity;
+      var out = [], total = 0, offset = o.offset || 0;
+      for (;;) {
+        var r = await call('photos.list', { offset: offset, limit: Math.min(pageSize, want - out.length),
+          media: o.media || 'all', since: o.since == null ? undefined : o.since, sort: o.sort || 'date', names: !!o.names });
+        var items = (r && r.items) || [];
+        total = (r && r.total) || 0;
+        out = out.concat(items);
+        if (o.onPage) { try { o.onPage(items, total); } catch (err) { console.error('[AuraKit]', err); } }
+        offset += items.length;
+        if (!items.length || out.length >= want || offset >= total) break;
+      }
+      return out;
+    },
+    /** Thumbnail { blob, url, type, width, height } (JPEG, smaller side ≈ size px). At most 4 calls run at once. */
+    thumbnail: function (id, options) {
+      var o = options || {};
+      return needLibrary().then(function () {
+        return throttled(function () { return call('photos.thumbnail', id, { size: o.size || 360, quality: o.quality || 0.8 }); });
+      }).then(mediaAnswer);
+    },
+    /** Image for full-screen display { blob, url, type, width, height, name } (longer side ≤ maxSize, 0 = full size). */
+    get: function (id, options) {
+      var o = options || {};
+      return needLibrary().then(function () {
+        return call('photos.get', id, { maxSize: o.maxSize == null ? 2048 : o.maxSize, quality: o.quality || 0.9 });
+      }).then(mediaAnswer);
+    },
+    /** A video as MP4 { blob, url, type, duration, width, height }. quality: 'low' | 'medium' | 'high'. */
+    video: function (id, options) {
+      var o = options || {};
+      return needLibrary().then(function () { return call('photos.video', id, { quality: o.quality || 'medium' }); }).then(mediaAnswer);
+    },
+    /** fn({ inserted, removed, changed }) when the library changes (empty arrays: list again). Returns off(). */
+    onChange: function (fn) { return bus.on('photos.change', fn); },
+    /** Same as AuraKit.savePhoto(). */
+    save: function (item, options) { return savePhoto(item, options); },
+  };
+
   // ------------------------------------------------------------------ Screen awake
   // Screen Wake Lock API, nothing native: iOS drops the lock whenever the page leaves the screen,
   // so it is asked for again when the page comes back, and at the next tap if a request was refused.
@@ -2055,6 +2170,8 @@
     camera: camera,
     share: share,
     savePhoto: savePhoto,
+    /** Reads the photo library (Aura Browser, needs capabilities().photoLibrary). See docs/PHOTO-LIBRARY.md. */
+    photos: photos,
     /** Keeps the screen on while the page is on screen (Screen Wake Lock API); false lets it sleep. */
     keepScreenAwake: keepScreenAwake,
     contact: contact,

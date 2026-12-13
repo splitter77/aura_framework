@@ -506,6 +506,40 @@ Takes the same items as `share()`: data URL, URL, `Blob` / `File`, `<canvas>`, `
 
 Resolves to `{ saved, method, id }`: `method` is `'photos'` (saved directly) or `'share'` (share sheet; `saved` is `false` if it was closed without Save Image, and always `false` outside Aura).
 
+### Reading the photo library: `AuraKit.photos`
+
+> **Proposal.** Needs the native functions described in [PHOTO-LIBRARY.md](PHOTO-LIBRARY.md) (`capabilities().photoLibrary`). The simulator (`?mock=host`) already has them; until Aura does, `supported` is `false`.
+
+```js
+await AuraKit.ready();
+if (AuraKit.photos.supported) {
+  let status = await AuraKit.photos.status();
+  if (status === 'notDetermined') status = await AuraKit.photos.requestAccess();   // from a tap
+  if (AuraKit.photos.granted(status)) {
+    const items = await AuraKit.photos.list();                  // whole library, oldest first
+    const { blob } = await AuraKit.photos.thumbnail(items[0].id);
+    img.src = URL.createObjectURL(blob);
+    AuraKit.photos.onChange(() => refresh());
+  }
+}
+```
+
+| Member | Meaning |
+| --- | --- |
+| `supported` | `true` when this Aura can read the library (after `AuraKit.ready()`): Aura Browser only, never the App Clip. |
+| `status()` | `'notDetermined'`, `'authorized'`, `'limited'` (the user chose some photos), `'denied'`, `'restricted'`, or `'unavailable'` (not supported here). Never prompts. |
+| `requestAccess()` | Shows the iOS prompt when the status is `notDetermined`. Resolves to the status. Call it from a tap. |
+| `granted(status)` | `true` for `authorized` and `limited`. |
+| `chooseMore()` | With `limited` access: the iOS picker to change which photos the page sees. |
+| `list({ media, since, sort, limit, pageSize = 1000, onPage })` | Every asset, oldest first, fetched page by page: `[{ id, type, subtype, date, modified, width, height, duration, favorite }]`. `media`: `'all'`, `'image'`, `'video'`. `since`: only assets modified after that time (ms). `onPage(items, total)` after each page. |
+| `thumbnail(id, { size = 360, quality = 0.8 })` | `{ blob, url, type, width, height }`: JPEG, smaller side about `size` px. At most four run at once; the others wait. |
+| `get(id, { maxSize = 2048, quality = 0.9 })` | The image for full-screen display (`maxSize` 0 = full size, HEIC converted to JPEG). |
+| `video(id, { quality = 'medium' })` | The video as MP4 (`'low'`, `'medium'`, `'high'`). Can be large: call it when the user opens the video. |
+| `onChange(fn)` | `fn({ inserted, removed, changed })` when the library changes (arrays of ids, possibly empty: then list again). Returns `off()`. |
+| `save(item, options)` | Same as `AuraKit.savePhoto()`. |
+
+`blob` is `null` when Aura answers with a `url` (the optional `aura-photo:` scheme): use `url` then. Every call rejects when the page has no access.
+
 ## 11. Flic buttons: `AuraKit.flic`
 
 Flic 2 buttons in Aura Browser and in the App Clip, through the official Flic library built into the app. The page chooses the mode, the gestures and what each button does.
@@ -859,6 +893,7 @@ A fake `window.Aura` for desktop browsers. Load it **before** `aurakit.js`. It d
 - Bluetooth: a Lumen Duo, **Lumen-ZY-Duo** (`id` `MOCK-LUMENDUO-0001`), that speaks the protocol read from its SDK and shows its 160 × 80 display in a panel, with **L** / **R** button presses (single, double, long), a charging toggle and a battery status every 10 seconds.
 - `deviceInfo()` returns fake identifiers; screen, appearance and locale come from the desktop browser.
 - Flic: `pair()` adds a fake button after 1.5 s. Once reception is armed, keys **1**, **2**, **3** send `single`, `double`, `hold` (any of them sends `down` in `immediate` mode).
+- Photo library: a fake library of 120 drawn photos and videos over about two years. `requestAccess()` grants full access (kept in `localStorage`); `&photos=limited`, `&photos=denied` or `&photos=notDetermined` test the other answers. Press **N** to “take” a new photo (sends `photos.change`).
 - `quitAppClip()` (any `peer.join` whose timeout overflows) replaces the page with a “closed” notice, as if iOS had killed the app.
 
 The tabs share `localStorage`: a room code saved in one tab is used by the other one after a reload.
@@ -1096,6 +1131,7 @@ AuraKit is built on the bridge that Aura Browser and the App Clip inject into tr
 | `Aura.quit({ browser = false })` | Never settles: the App Clip crashes on purpose (division by zero). Refused in Aura Browser unless `browser: true` |
 | `Aura.share({ text, url, files: [{ data, type, name }] })` | `{ completed, activity, savedToPhotos, images }` (`data` in base64) |
 | `Aura.photos.save({ data, type, name })` | `{ saved, type, id }`. Aura Browser only: saves straight to Photos, no share sheet (`data` in base64 or a data URL; the type is read from a data URL). Rejects in the App Clip, where `capabilities().savePhoto` is `false`. |
+| `Aura.photos.authorization()` / `requestAccess()` / `chooseMore()` / `list(o)` / `thumbnail(id, o)` / `get(id, o)` / `video(id, o)` | **Proposal**, `capabilities().photoLibrary`: reading the photo library, event `photos.change`. See [PHOTO-LIBRARY.md](PHOTO-LIBRARY.md). |
 | `Aura.torch.set(level)` / `on(level = 1)` / `off()` / `get()` | `{ supported, on, level, available }` (level 0 to 1, 0 = off) |
 | `Aura.statusBar.set({ hidden, transparent })` / `show({ transparent })` / `hide()` / `get()` | `{ hidden, transparent, fullScreen }` |
 | `Aura.orientation.lock(name)` / `unlock()` / `get()` | `{ orientation, locked }` |
