@@ -17,6 +17,8 @@
  *   AuraKit.camera        camera, torch, snapshots
  *   AuraKit.share         iOS share sheet: text, link, images (Save Image → Photos), files
  *   AuraKit.savePhoto()   saves an image straight to Photos (Aura Browser; share sheet in the App Clip)
+ *   AuraKit.brightness       native screen brightness and fades
+ *   AuraKit.stayAwake()      native idle timer control in AuraClip
  *   AuraKit.keepScreenAwake()  keeps the screen on while the page is on screen
  *   AuraKit.contact       contact card (virtual business card), ready to save
  *   AuraKit.device()      device identifiers
@@ -76,7 +78,7 @@
     'bluetooth.state', 'bluetooth.requestDevice', 'bluetooth.scan', 'bluetooth.stopScan', 'bluetooth.connect',
     'bluetooth.disconnect', 'bluetooth.read', 'bluetooth.write', 'bluetooth.startNotifications', 'bluetooth.stopNotifications',
     'flic.start', 'flic.state', 'flic.pair', 'flic.cancelPairing', 'flic.arm', 'flic.mode', 'flic.connect', 'flic.disconnect', 'flic.forget',
-    'torch.set', 'torch.get', 'share', 'photos.save'];
+    'stayAwake', 'brightness.get', 'brightness.set', 'brightness.reset', 'torch.set', 'torch.get', 'share', 'photos.save'];
 
   function callNative(path, args) {
     var A = native();
@@ -193,7 +195,9 @@
         });
       },
       call: function (path, args) {
-        return this.rpc({ op: 'call', path: path, args: args }, path.indexOf('bluetooth.') === 0 ? 60000 : 10000);
+        var timeout = path.indexOf('bluetooth.') === 0 ? 60000 : 10000;
+        if (path === 'brightness.set' && Number.isFinite(args[1])) timeout += Math.max(0, args[1]);
+        return this.rpc({ op: 'call', path: path, args: args }, timeout);
       },
       post: post,
       onLink: function (fn) { linkListener = fn; },
@@ -2022,6 +2026,8 @@
   };
 
   // ------------------------------------------------------------------ Public API
+  function stayAwake(enabled = true) { return AuraKit.call('stayAwake', enabled); }
+
   var AuraKit = {
     version: VERSION,
     ready: ready,
@@ -2052,6 +2058,13 @@
     keyboard: keyboard,
     /** Features that may change or not work everywhere yet. */
     experimental: { glass: glass },
+    stayAwake: stayAwake,
+    stayawake: stayAwake,
+    brightness: {
+      get: function () { return AuraKit.call('brightness.get'); },
+      set: function (level, duration = 0) { return AuraKit.call('brightness.set', level, duration); },
+      reset: function () { return AuraKit.call('brightness.reset'); },
+    },
     camera: camera,
     share: share,
     savePhoto: savePhoto,

@@ -21,6 +21,8 @@ It is one script with no dependencies and no build step. It wraps the native `wi
 | `AuraKit.camera` | Camera, torch with power level, JPEG snapshots. |
 | `AuraKit.share()` | iOS share sheet: text, link, images (Save Image to Photos), files. |
 | `AuraKit.savePhoto()` | Saves an image straight to Photos in Aura Browser (share sheet in the App Clip). |
+| `AuraKit.brightness` | Read, set, fade and restore native screen brightness in Aura Browser and AuraClip. |
+| `AuraKit.stayAwake()` | Prevent automatic locking with the AuraClip native bridge. |
 | `AuraKit.keepScreenAwake()` | Keeps the screen on while the page is on screen (Screen Wake Lock API, nothing native needed). |
 | `AuraKit.contact` | Contact card (virtual business card) ready to save: native sheet in Aura, `.vcf` file elsewhere. Links to other apps (`whatsapp://`, `shortcuts://`…) open them with no code. |
 | `AuraKit.device()` | Device identifiers. |
@@ -105,6 +107,7 @@ The link, messages, shared state, rooms and iframes work between the two tabs. H
 | [`examples/sensors.html`](examples/sensors.html) | Environment, device identifiers, proximity, camera, torch, photo sent to the other iPhone |
 | [`examples/share.html`](examples/share.html) | Share sheet: photo from the camera or the library with a caption, Save Image to Photos, link, file |
 | [`examples/quit.html`](examples/quit.html) | Quit the App Clip with one button (native division by zero) |
+| [`examples/brightness.html`](examples/brightness.html) | Screen brightness, fades, reset and AuraClip’s native idle timer |
 | [`examples/screen.html`](examples/screen.html) | Status bar, rotation lock, volume buttons as triggers |
 | [`examples/keyboard.html`](examples/keyboard.html) | Formatting bar, your own buttons above the keyboard, input bar glued to the keyboard |
 | [`examples/glass.html`](examples/glass.html) | Liquid Glass buttons (experimental): styles, symbols, fixed bar, scrolling |

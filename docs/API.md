@@ -50,7 +50,7 @@ Resolves once (later calls return the same promise) to:
 | `available` | `true` when native features work on this page. |
 | `appClip` | `true` in the AuraClip App Clip. |
 | `browser` | `true` in Aura Browser. |
-| `caps` | `Aura.capabilities()`: `{ version, appClip, haptics, customHaptics, bluetooth, peer, proximity, deviceInfo, statusBar, orientationLock, systemGestures, volumeButtons, glass, liquidGlass, keyboard }`, or `null` (`statusBar` to `liquidGlass` are missing before Aura 1.9, `keyboard` in older versions; `liquidGlass` is `true` on iOS 26 or later; `systemGestures` is missing in older versions). |
+| `caps` | `Aura.capabilities()`: `{ version, appClip, haptics, customHaptics, bluetooth, peer, proximity, deviceInfo, statusBar, orientationLock, systemGestures, volumeButtons, glass, liquidGlass, keyboard, brightness, stayAwake }`, or `null` (`statusBar` to `liquidGlass` are missing before Aura 1.9, `keyboard` in older versions; `liquidGlass` is `true` on iOS 26 or later; `systemGestures` is missing in older versions). |
 | `frame` | `true` when the page is inside an iframe. |
 | `proxied` | `true` when an iframe uses Aura through its parent page (see [iframes](#15-iframes)). |
 | `mock` | `true` with the desktop simulator. |
@@ -311,6 +311,37 @@ Notes:
 - Presses are detected while the page is on screen, not when the phone is locked.
 - Watching activates the app's audio session in a mode that does not stop music from other apps.
 - In the **App Clip**, Apple does not give App Clips the framework Aura uses to hide the indicator and keep the volume (Media Player): presses are still detected, but the iOS volume indicator may appear and the volume may move, and once the volume reaches the maximum (or zero) that button is no longer detected. Test it on your device.
+
+### Automatic screen lock (`AuraKit.stayAwake`)
+
+```js
+if ((await AuraKit.ready()).caps?.stayAwake) {
+  await AuraKit.stayAwake();       // keep the screen awake
+  // ...
+  await AuraKit.stayAwake(false);  // restore the previous idle timer setting
+}
+```
+
+AuraClip only. The lowercase alias `AuraKit.stayawake` also works. The promise resolves to the requested boolean.
+The request ends when the page is replaced, the web view closes or the app becomes inactive.
+Call again after returning to the app if needed. Manual locking still works.
+
+### Screen brightness (`AuraKit.brightness`)
+
+```js
+const level = await AuraKit.brightness.get();
+await AuraKit.brightness.set(1);           // maximum
+await AuraKit.brightness.set(0.2, 2000);   // fade to 20% over two seconds
+await AuraKit.brightness.reset();          // restore the level before the first set
+```
+
+Aura Browser and AuraClip both support this. Check `(await AuraKit.ready()).caps?.brightness` on older versions.
+Levels are clamped to 0–1. Minimum brightness does not turn the display off.
+Duration is optional and must be a nonnegative number of milliseconds.
+Calls resolve to the current level. A fade resolves when finished or interrupted by another set or reset.
+The app restores the original level on page replacement, web view removal or loss of active status.
+
+The simulator starts at 50% and only changes its simulated value.
 
 ### Keep the screen on: `AuraKit.keepScreenAwake()`
 
@@ -1083,7 +1114,7 @@ AuraKit is built on the bridge that Aura Browser and the App Clip inject into tr
 
 | Function | Returns |
 | --- | --- |
-| `Aura.capabilities()` | `{ version, appClip, haptics, customHaptics, bluetooth, peer, proximity, deviceInfo, statusBar, orientationLock, systemGestures, volumeButtons, glass, liquidGlass, contacts, keyboard, flic, torch, share, savePhoto, quit }` (a key is missing on older Aura versions) |
+| `Aura.capabilities()` | `{ version, appClip, haptics, customHaptics, bluetooth, peer, proximity, deviceInfo, statusBar, orientationLock, systemGestures, volumeButtons, glass, liquidGlass, contacts, keyboard, flic, torch, brightness, stayAwake, share, savePhoto, quit }` (a key is missing on older Aura versions) |
 | `Aura.deviceInfo()` | `{ userId, vendorId, model, systemName, systemVersion, appClip, modelIdentifier, modelName, idiom, screen, appearance, locale }` (see [section 13](#13-device-info-aurakitdevice); older Aura versions return only the first six) |
 | `Aura.haptic(type, options)` / `Aura.haptic({ type: 'pattern', events })` | `impact` (`style`, `intensity`), `notification` (`style`), `selection`, or a pattern. |
 | `Aura.prepareHaptics()` | — |
@@ -1096,6 +1127,8 @@ AuraKit is built on the bridge that Aura Browser and the App Clip inject into tr
 | `Aura.quit({ browser = false })` | Never settles: the App Clip crashes on purpose (division by zero). Refused in Aura Browser unless `browser: true` |
 | `Aura.share({ text, url, files: [{ data, type, name }] })` | `{ completed, activity, savedToPhotos, images }` (`data` in base64) |
 | `Aura.photos.save({ data, type, name })` | `{ saved, type, id }`. Aura Browser only: saves straight to Photos, no share sheet (`data` in base64 or a data URL; the type is read from a data URL). Rejects in the App Clip, where `capabilities().savePhoto` is `false`. |
+| `Aura.stayAwake(enabled = true)` | Boolean, AuraClip only |
+| `Aura.brightness.get()` / `set(level, duration = 0)` / `reset()` | Screen brightness from 0 to 1 |
 | `Aura.torch.set(level)` / `on(level = 1)` / `off()` / `get()` | `{ supported, on, level, available }` (level 0 to 1, 0 = off) |
 | `Aura.statusBar.set({ hidden, transparent })` / `show({ transparent })` / `hide()` / `get()` | `{ hidden, transparent, fullScreen }` |
 | `Aura.orientation.lock(name)` / `unlock()` / `get()` | `{ orientation, locked }` |

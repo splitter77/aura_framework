@@ -975,12 +975,20 @@
     document.body.appendChild(box);
   };
 
+  function stayAwake(enabled = true) {
+    if (!appClip) return fail('Aura: stayAwake requires AuraClip.');
+    if (typeof enabled !== 'boolean') return fail('Aura: stayAwake expects a boolean.');
+    if (enabled && document.hidden) return fail('Aura: stayAwake requires an active window.');
+    log('stayAwake', enabled);
+    return ok(enabled);
+  }
+
   var Aura = {
     __mock: true,
     version: 1,
     capabilities: function () {
       return ok({ version: 1, appClip: appClip, haptics: true, customHaptics: true, bluetooth: true, peer: true, proximity: true, deviceInfo: true,
-        statusBar: true, orientationLock: true, systemGestures: true, volumeButtons: true, glass: true, liquidGlass: false, contacts: true, keyboard: true, flic: true, torch: true, share: true, savePhoto: !appClip, quit: true });
+        statusBar: true, orientationLock: true, systemGestures: true, volumeButtons: true, glass: true, liquidGlass: false, contacts: true, keyboard: true, flic: true, brightness: true, stayAwake: appClip, torch: true, share: true, savePhoto: !appClip, quit: true });
     },
     deviceInfo: function () {
       var dark = !!(window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches);
@@ -1120,6 +1128,38 @@
         return ok({ saved: true, type: /^video\//.test(type) ? 'video' : 'image', id: 'mock-' + Date.now() });
       },
     },
+    stayAwake: stayAwake,
+    stayawake: stayAwake,
+    brightness: (function () {
+      var level = 0.5, cancel;
+      function reset() {
+        if (cancel) cancel();
+        level = 0.5;
+        return ok(level);
+      }
+      window.addEventListener('pagehide', reset);
+      document.addEventListener('visibilitychange', function () { if (document.hidden) reset(); });
+      return {
+        get: function () { return ok(level); },
+        reset: reset,
+        set: function (value, duration = 0) {
+          if (!Number.isFinite(value) || !Number.isFinite(duration) || duration < 0)
+            return fail('Aura: invalid brightness level or duration.');
+          if (cancel) cancel();
+          var target = Math.min(1, Math.max(0, value));
+          if (!duration || target === level) return ok(level = target);
+          return new Promise(function (resolve) {
+            var start = level, began = performance.now();
+            var timer = setInterval(function () {
+              var progress = Math.min(1, (performance.now() - began) / duration);
+              level = start + (target - start) * progress;
+              if (progress === 1) cancel();
+            }, 16);
+            cancel = function () { clearInterval(timer); cancel = null; resolve(level); };
+          });
+        },
+      };
+    })(),
     torch: (function () {
       var level = 0;
       var state = function () { return ok({ supported: true, on: level > 0, level: level, available: true }); };

@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title data-en="Brightness and auto-lock">Luminosité et veille</title>
+  <link rel="stylesheet" href="../aurakit-ui.css">
+  <script src="../aurakit-i18n.js" data-default="fr" data-languages="fr,en"></script>
+  <script src="../aurakit-mock.js"></script>
+  <script src="../aurakit.js"></script>
+  <script src="../aurakit-ui.js"></script>
+  <style>
+    body.ak { max-width: 520px; margin: auto; }
+    fieldset.ak-card { border: 0; min-width: 0; }
+    fieldset:disabled { opacity: .5; }
+    output { display: block; font-size: 48px; font-weight: 600; font-variant-numeric: tabular-nums; }
+    #level { accent-color: var(--ak-orange); width: 100%; height: 44px; margin: 0 0 8px; }
+    #restore { width: 100%; margin-top: 8px; color: var(--ak-orange); }
+    #wake[aria-pressed=true] { background: var(--ak-green); color: black; }
+    #wake { width: 100%; }
+    #preview { background: #ffb844; border-radius: 50%; width: 48px; height: 48px; flex: none; }
+    #error { color: var(--ak-orange); }
+  </style>
+</head>
+<body class="ak">
+  <a class="ak-back" href="./" data-en="‹ Examples">‹ Exemples</a>
+  <h1 data-en="Brightness and auto-lock">Luminosité et veille</h1>
+  <p class="ak-muted" data-aura-env>…</p>
+  <p id="mock" hidden data-en="Simulation only. Your screen settings are unchanged.">Simulation uniquement. Les réglages de votre écran restent inchangés.</p>
+  <p id="missing" hidden data-en="This page needs an Aura version with native brightness support.">Cette page nécessite une version d’Aura avec le contrôle natif de la luminosité.</p>
+  <p id="error" role="alert"></p>
+  <h2><label for="level" data-en="Screen brightness">Luminosité de l’écran</label></h2>
+  <fieldset class="ak-card" disabled id="controls">
+    <div class="ak-row">
+      <output for="level" id="value">—</output>
+      <span id="preview" aria-hidden="true"></span>
+    </div>
+    <input id="level" type="range" min="0" max="100">
+    <div class="ak-row">
+      <button class="ak-btn" id="fade" data-en="20% in 2 s">20 % en 2 s</button>
+      <button class="ak-btn" id="max" data-en="Maximum">Maximum</button>
+    </div>
+    <button class="ak-btn" id="restore" data-en="Restore initial brightness">Rétablir la luminosité initiale</button>
+  </fieldset>
+  <h2 data-en="Auto-lock · AuraClip">Veille automatique · AuraClip</h2>
+  <div class="ak-card">
+    <button class="ak-btn" id="wake" aria-pressed="false" disabled data-en="Keep screen awake">Garder l’écran allumé</button>
+    <p class="ak-muted" id="hint" data-en="Requires the native AuraClip bridge.">Nécessite le bridge natif d’AuraClip.</p>
+  </div>
+  <script>
+    const $ = id => document.getElementById(id);
+    document.querySelector('.ak-back').href += location.search;
+    const brightness = AuraKit.brightness;
+    let revision = 0;
+    function display(level) {
+      const percent = Math.round(level * 100);
+      $('level').value = percent;
+      $('value').textContent = percent + ' %';
+      $('preview').style.opacity = 0.1 + level * 0.9;
+    }
+    async function update(action, fading = false) {
+      const id = ++revision;
+      $('error').textContent = '';
+      let timer;
+      // Read the actual brightness during a fade. Ignore stale replies after an interruption.
+      if (fading) timer = setInterval(async () => {
+        try {
+          const value = await brightness.get();
+          if (id === revision) display(value);
+        } catch { clearInterval(timer); }
+      }, 100);
+      try {
+        const value = await action();
+        if (id === revision) display(value);
+      } catch (error) {
+        if (id === revision) $('error').textContent = error.message;
+      } finally {
+        clearInterval(timer);
+        if (id === revision) ++revision;
+      }
+    }
+    $('level').oninput = event => {
+      const level = Number(event.target.value) / 100;
+      display(level);
+      update(() => brightness.set(level));
+    };
+    $('max').onclick = () => update(() => brightness.set(1));
+    $('fade').onclick = () => update(() => brightness.set(0.2, 2000), true);
+    $('restore').onclick = () => update(() => brightness.reset());
+
+    function showWake(on) {
+      $('wake').setAttribute('aria-pressed', String(on));
+      $('wake').textContent = on ? t('Autoriser la veille', 'Allow auto-lock') : t('Garder l’écran allumé', 'Keep screen awake');
+    }
+    $('wake').onclick = async () => {
+      $('wake').disabled = true;
+      $('error').textContent = '';
+      try { showWake(await AuraKit.stayAwake($('wake').getAttribute('aria-pressed') !== 'true')); }
+      catch (error) { $('error').textContent = error.message; }
+      finally { $('wake').disabled = false; }
+    };
+
+    AuraKit.ready().then(({ caps, mock }) => {
+      $('mock').hidden = !mock;
+      $('missing').hidden = !!caps?.brightness;
+      if (caps?.brightness) {
+        $('controls').disabled = false;
+        update(() => brightness.get());
+      }
+      if (caps?.stayAwake) {
+        $('wake').disabled = false;
+        $('hint').textContent = t('La veille revient quand AuraClip devient inactif.', 'Auto-lock returns when AuraClip becomes inactive.');
+      }
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) showWake(false);
+        else if (caps?.brightness) update(() => brightness.get());
+      });
+    });
+  </script>
+</body>
+</html>
